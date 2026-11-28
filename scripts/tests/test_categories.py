@@ -4,7 +4,7 @@ with one name, dragging categories and groups, what a used category is used by, 
 recurring charges a category's pop-over lists."""
 
 import ledger
-from helpers import call, categories
+from helpers import bank_csv, call, categories, write
 
 CATS = {"Everyday": ["Food", "Gifts"], "Bills": ["Phone", "Power"]}
 
@@ -179,3 +179,18 @@ def test_a_category_is_added_above_the_one_whose_plus_was_clicked(app):
     call(app, "add_category", g["Income"]["id"], "Side Work", g["Income"]["categories"][0]["id"])
     assert names(app, "Income") == ["Income", "Side Work"]
     assert call(app, "category_detail", ids["Phone"])["hidden"] == 0
+
+
+def test_the_starter_set_comes_after_files_made_the_apps_own_categories(app):
+    """Onboarding imports files first: an interest row makes Income, a fee Interest & Fees. Neither is
+    yours, so Use a starter set (offered while no group is yours) still adds it: it did nothing."""
+    path = write(app.test_downloads, "Chequing.CSV", bank_csv([
+        ("11/26/2026", "INTEREST PAID", "INTEREST PAID", "1.25"),
+        ("11/27/2026", "MONTHLY ACCOUNT FEE", "MONTHLY ACCOUNT FEE", "-4.00")]))
+    call(app, "import_files", [str(path)])
+    assert {g["role"] for g in call(app, "categories")} == {"income", "debt"}
+    starter = call(app, "use_starter_categories")
+    assert [g["name"] for g in starter if g["role"] == "normal"] == ["Bills", "Everyday", "Saving"]
+    assert names(app, "Everyday")[0] == "Groceries"
+    again = call(app, "use_starter_categories")  # a group of yours now: nothing is added twice
+    assert [len(g["categories"]) for g in again] == [len(g["categories"]) for g in starter]
