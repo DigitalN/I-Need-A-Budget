@@ -405,7 +405,7 @@ def test_moving_in_brings_the_backups_and_the_imported_files(tmp_path):
     made = backups.make(a.db)
     kept = write_kept(a.data_dir / "Imported Files" / "2026-10", "2026-10-05 093000 statement.ofx")
     a.move_to(folder)
-    assert names(folder / "Backups") == [made.name] and not documents.exists()
+    assert names(folder / "Backups") == [backups.with_tag(made.name, a.db.backup_tag)] and not documents.exists()
     assert names(folder / "Imported Files" / "2026-10") == [kept.name]
     assert not (a.data_dir / "Imported Files").exists()
     assert a.db.backup_dir == folder / "Backups"
@@ -511,7 +511,8 @@ def test_folders_a_sync_tool_holds_once_emptied_go_when_it_lets_go(tmp_path, mon
     kept = write_kept(month, "2026-11-26 101500 statement.ofx")
     assert a.move_to(new)["state"] == "saved"
     assert names(old) == [".Budget moved.json"] and set(held.values()) == {0}
-    assert names(new / "Backups") == [made.name] and names(new / "Imported Files" / "2026-11") == [kept.name]
+    assert names(new / "Backups") == [backups.with_tag(made.name, a.db.backup_tag)]
+    assert names(new / "Imported Files" / "2026-11") == [kept.name]
     assert waited == [budget_folder.REPLACE_WAIT] * 12 and caplog.text == ""
 
 
@@ -2134,3 +2135,144 @@ def test_a_save_built_on_the_same_change_made_apart_is_asked_about(tmp_path):
     assert a.keep_other()["state"] == "saved" and categories(a.db) == ["Groceries", "Gifts", "Rent"]
     back_in(c, folder)
     assert c.check(wait=False)["took"] and categories(c.db) == ["Groceries", "Gifts", "Rent"]
+
+
+# ── the review of #203 ──
+
+def test_the_backups_folder_or_a_folder_inside_it_is_refused_as_the_budget_folder(tmp_path):
+    """The folder dialog opens at Documents, where a 1.4 copy has I Need A Budget Backups. Chosen as the
+    budget folder, the budget saved there went into its Backups/ with the backups, and the next look said
+    the budget's file was gone from its folder. Refused, as the data folder is: nothing saved or moved."""
+    documents = tmp_path / "Documents"
+    old_backups = documents / backups.FOLDER_NAME
+    a = computer(tmp_path, "PC-A")
+    a.db.backup_dir = old_backups  # where main.py put them until 1.5.0
+    add_category(a.db, "Groceries")
+    made = backups.make(a.db)
+    for chosen in (old_backups, old_backups / "Budget"):
+        with pytest.raises(UserError) as refused:
+            a.move_to(chosen)
+        assert str(refused.value) == "That folder is where the budget's backups are kept: choose another."
+        assert a.folder is None and names(old_backups) == [made.name] and not list(documents.rglob("*.inab"))
+    assert a.move_to(documents / "I Need A Budget")["state"] == "saved"
+    assert names(documents) == ["I Need A Budget"]
+    assert names(documents / "I Need A Budget" / "Backups") == [backups.with_tag(made.name, a.db.backup_tag)]
+
+
+def test_a_folder_moving_the_budget_empties_is_refused(tmp_path):
+    """The same with a budget folder (Settings' Move…): its Backups/ and Imported Files, and what's inside
+    them, are emptied into the new folder; this computer's data folder isn't for the budget either."""
+    folder = tmp_path / "Budget"
+    a = computer(tmp_path, "PC-A")
+    add_category(a.db, "Groceries")
+    a.move_to(folder)
+    made = backups.make(a.db)
+    kept = write_kept(folder / "Imported Files" / "2026-11", "2026-11-26 101500 statement.ofx")
+    backups_kept = "That folder is where the budget's backups are kept: choose another."
+    imports_kept = "That folder is where the budget's imported files are kept: choose another."
+    data_folder = "That folder is this computer's own data folder: choose another."
+    for chosen, said in [(folder / "Backups", backups_kept), (folder / "Backups" / "Kept", backups_kept),
+                         (folder / "Imported Files", imports_kept), (kept.parent, imports_kept),
+                         (a.data_dir, data_folder), (a.data_dir / "Backups", data_folder)]:
+        with pytest.raises(UserError) as refused:
+            a.move_to(chosen)
+        assert str(refused.value) == said, chosen
+    assert a.folder == folder and a.check(wait=False)["state"] == "saved"
+    assert names(folder) == [a._note_name(), "Backups", FILE_NAME, "Imported Files"]
+    assert names(folder / "Backups") == [made.name] and names(kept.parent) == [kept.name]
+
+
+def test_the_backups_a_1_4_copy_brings_in_are_pruned_as_its_own(tmp_path):
+    """With a budget folder, prune looks only at this computer's backups, by the tag in their names. The
+    1.4 ones moved in from Documents had none, so nothing ever pruned them, on any computer. The computer
+    that moves them in names them by its tag, so they're its own: four months kept, before-upgrade copies
+    included, the newest from before today kept whatever its age; another computer leaves them."""
+    folder, documents = tmp_path / "Budget", tmp_path / "Documents" / backups.FOLDER_NAME
+    a = computer(tmp_path, "PC-A")
+    a.db.backup_dir = documents  # where main.py put them until 1.5.0
+    add_category(a.db, "Groceries")
+    spring = [backups.make(a.db, datetime(2026, 4, 2, 21, 0, 0)).name,
+              backups.save(a.db, backups.upgrade_name(13, 14, datetime(2026, 4, 3, 8, 0, 0))).name]
+    newest = backups.make(a.db, datetime(2026, 11, 20, 21, 0, 0)).name
+    a.move_to(folder)
+    tag, moved_in = a.db.backup_tag, folder / "Backups"
+    assert names(moved_in) == sorted(backups.with_tag(n, tag) for n in spring + [newest])
+    b = computer(tmp_path, "PC-B")
+    b.open_from(folder)
+    assert backups.prune(moved_in, datetime(2027, 6, 1).date(), b.db.backup_tag, b.db.backup_earlier_tags) == []
+    gone = backups.prune(moved_in, datetime(2027, 6, 1).date(), tag, a.db.backup_earlier_tags)
+    assert sorted(p.name for p in gone) == sorted(backups.with_tag(n, tag) for n in spring)
+    assert names(moved_in) == [backups.with_tag(newest, tag)]
+
+
+def test_a_budget_file_held_just_after_it_lands_never_rolls_a_move_back(tmp_path, monkeypatch):
+    """Windows: OneDrive or an antivirus opens the new Budget.inab without letting others read it, just as
+    it lands. Reading it back failed the move, which put settings.json back on the old folder though the
+    new one had the budget; Move… to it then said "This folder already has a budget"."""
+    old, new = tmp_path / "Old", tmp_path / "New"
+    a = service(tmp_path, "PC-A")
+    call(a, "add_group", "Everyday")
+    call(a, "move_budget_folder", str(old))
+    held = {"on": True}
+    stat_key = budget_folder._stat_key
+
+    def held_once_it_lands(path):
+        if held["on"] and Path(path) == new / FILE_NAME and Path(path).exists():
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        return stat_key(path)
+
+    monkeypatch.setattr(budget_folder, "_stat_key", held_once_it_lands)
+    assert call(a, "move_budget_folder", str(new))["state"] == "waiting"  # read once it's let go
+    assert a.settings.get()["budget_folder"] == str(new) and a.folder.folder == new
+    assert names(old) == [budget_folder.MOVED_NOTE] and FILE_NAME in names(new)
+    held["on"] = False
+    assert a.watch_budget_folder()["state"] == "saved"
+    assert call(a, "move_budget_folder", str(new))["state"] == "saved"  # where it is: nothing to move
+    assert [g["name"] for g in call(a, "categories")] == ["Everyday"]
+    assert save_in(new / FILE_NAME)["computer"] == "PC-A"
+
+
+def test_a_new_id_names_this_computers_note_again(tmp_path):
+    """A working copy that keeps nothing about its save (a backup copied in as budget.db) while a folder is
+    set: the look writes this computer's note, then joins the save in the folder, which gives this computer
+    a new id and its tag with it. The note under the old tag was left, another computer's for good: every
+    launch, this computer's too, said the budget was open on PC-A."""
+    folder = tmp_path / "Budget"
+    a = computer(tmp_path, "PC-A")
+    add_category(a.db, "Groceries")
+    a.move_to(folder)
+    made = shutil.copyfile(backups.make(a.db), tmp_path / "the backup.db")  # the very contents of Budget.inab
+    a.at_quit()
+    a.db.close()
+    for side in ("budget.db-wal", "budget.db-shm"):
+        (a.data_dir / side).unlink(missing_ok=True)
+    shutil.copyfile(made, a.data_dir / "budget.db")
+    relaunched = computer(tmp_path, "PC-A", folder)
+    before = relaunched._note_name()
+    state = relaunched.at_launch()
+    assert relaunched._note_name() != before  # joined: counted from the start, under a new id
+    assert state["state"] == "saved" and state["open_elsewhere"] == []
+    assert [n for n in names(folder) if n.startswith(".Budget open on ")] == [relaunched._note_name()]
+    b = computer(tmp_path, "PC-B")
+    b.open_from(folder)
+    assert [n["computer"] for n in b.others_open()] == ["PC-A"]
+    relaunched.at_quit()
+    assert b.others_open() == []
+
+
+def test_a_note_left_under_a_name_this_computer_had_goes(tmp_path):
+    """The same from one session to the next: the app didn't quit normally (its note stays until it next
+    quits), and the computer was renamed meanwhile. The next quit removed only the new name's note."""
+    folder = tmp_path / "Budget"
+    a = computer(tmp_path, "PC-A")
+    a.move_to(folder)
+    b = computer(tmp_path, "PC-B")
+    b.open_from(folder)
+    a.db.close()                                         # a power cut: no quit, the note stays
+    renamed = BudgetFolder(Database(a.data_dir / "budget.db"), a.data_dir, folder, computer_name="Office PC",
+                           app_version="1.5.0", machine_id="machine-PC-A", clock=Clock(), now=lambda: NOW,
+                           sleep=lambda s: None)
+    assert renamed.at_launch()["open_elsewhere"] == [{"computer": "PC-B", "since": NOW.isoformat()}]
+    assert [n["computer"] for n in b.others_open()] == ["Office PC"]
+    renamed.at_quit()
+    assert b.others_open() == []

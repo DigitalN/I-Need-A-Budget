@@ -564,6 +564,46 @@ def test_a_folder_put_in_the_old_backups_folder_stays_with_it(tmp_path, caplog):
     assert warnings_in(caplog) == [f"Left {old}: Kept by hand is still in it"]
 
 
+# ── into a budget folder (budget_folder.py) ──
+
+def test_backups_moved_into_a_budget_folder_are_named_by_the_computer_moving_them(tmp_path):
+    """1.4's backups have no computer's name. In a budget folder's Backups/, which every computer backs up
+    into, prune looks only at this computer's by name, so they'd never go: the computer moving them in
+    names them by its tag (" (2)" before it, as `name` does), and then prunes them as its own."""
+    old, new = tmp_path / "Documents" / backups.FOLDER_NAME, tmp_path / "Budget" / "Backups"
+    tag = "PC-A 3f2a9c"
+    touch(old, "budget-2026-05-01-21-00-00.db", "budget-2026-05-01-21-00-00 (2).db", "budget-2026-04-30.db",
+          "budget-before-upgrade-v13-to-v14-2026-05-02-08-00-00.db", "budget-2026-11-20-21-00-00.db",
+          "budget-2026-11-21-07-45-00 on PC-A 3f2a9c.db",       # made while the folder couldn't be reached
+          "budget-2026-05-03-09-00-00 on PC-B 123abc.db",       # another computer's: as it is
+          "budget-2026-10-31.tmp", "notes.txt")                 # not backups' names: as they are
+    side_files(old, "budget-2026-11-20-21-00-00.db", "-wal", holding=b"pages")
+    assert backups.move_old(old, new, tag=tag) == 9 and not old.exists()
+    assert names(new) == [
+        "budget-2026-04-30 on PC-A 3f2a9c.db", "budget-2026-05-01-21-00-00 (2) on PC-A 3f2a9c.db",
+        "budget-2026-05-01-21-00-00 on PC-A 3f2a9c.db", "budget-2026-05-03-09-00-00 on PC-B 123abc.db",
+        "budget-2026-10-31.tmp", "budget-2026-11-20-21-00-00 on PC-A 3f2a9c.db",
+        "budget-2026-11-20-21-00-00 on PC-A 3f2a9c.db-wal", "budget-2026-11-21-07-45-00 on PC-A 3f2a9c.db",
+        "budget-before-upgrade-v13-to-v14-2026-05-02-08-00-00 on PC-A 3f2a9c.db", "notes.txt"]
+    assert backups.made_at("budget-2026-04-30 on PC-A 3f2a9c.db") == backups.made_at("budget-2026-04-30.db")
+    gone = backups.prune(new, date(2026, 11, 27), tag)
+    assert sorted(p.name for p in gone) == [
+        "budget-2026-04-30 on PC-A 3f2a9c.db", "budget-2026-05-01-21-00-00 (2) on PC-A 3f2a9c.db",
+        "budget-2026-05-01-21-00-00 on PC-A 3f2a9c.db",
+        "budget-before-upgrade-v13-to-v14-2026-05-02-08-00-00 on PC-A 3f2a9c.db"]
+    assert backups.with_tag("budget-2026-11-08-14-32-05.db", None) == "budget-2026-11-08-14-32-05.db"  # Documents'
+    assert backups.with_tag("notes.txt", tag) == "notes.txt"
+
+
+def test_backups_never_move_into_a_folder_inside_the_old_one(tmp_path):
+    """The old folder chosen as the budget folder (budget_folder.move_to refuses it): moving every file into
+    its Backups/ took the budget too."""
+    old = tmp_path / "Documents" / backups.FOLDER_NAME
+    touch(old, *OLD, "Budget.inab")
+    assert backups.move_old(old, old / "Backups", tag="PC-A 3f2a9c") == 0
+    assert names(old) == sorted(OLD + ["Budget.inab"])
+
+
 # ── the old folder in the data folder ──
 
 OLD = ["budget-2026-10-30.db", "budget-2026-11-08.db", "budget-before-upgrade-v6-to-v7-2026-10-12.db",
