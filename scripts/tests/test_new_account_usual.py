@@ -9,7 +9,7 @@ whenever it was added (decided 2026-11-09). Made-up data only."""
 import ledger
 from db import Database
 from figures import Figures
-from helpers import CARD_FILE, call, card_csv, write
+from helpers import CARD_FILE, call, card_csv, finish_setup, write
 
 TODAY = "2026-10-12"  # conftest's INAB_TODAY
 FOOD = {"2026-06": -40000, "2026-07": -42000, "2026-08": -38000, "2026-09": -40000}
@@ -27,7 +27,7 @@ class Budget:
             self.spend(self.chequing, f"{month}-10", cents)
         for step in onboarding:  # more of setting up, before it's finished
             step(self)
-        call(app, "finish_onboarding", "2026-07")
+        finish_setup(app, "2026-07")
 
     def spend(self, account, day, cents):
         call(self.app, "add_transaction", account, day, "Sample Grocer", cents, self.food)

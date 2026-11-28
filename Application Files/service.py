@@ -52,6 +52,8 @@ def exposed(fn):
 
 # What a group made by hand starts with, to rename (numbered if it's taken).
 NEW_CATEGORY_NAME = "New Spending Category"
+# Why setting up can't finish without one (finish_onboarding; onboarding's Continue says it too).
+NEED_A_CATEGORY = "Add at least one category to continue."
 
 STARTER_CATEGORIES = [
     ("Bills", ["Rent / Mortgage", "Utilities", "Phone & Internet", "Insurance", "Subscriptions"]),
@@ -1172,7 +1174,13 @@ class BudgetService:
         """Not an undo step, and it leaves the steps before it: ⌘Z on the Dashboard can still undo
         the last thing done while setting up. The accounts made so far are onboarding's (meta
         `last_onboarding_account`, the newest of them): one added after the budget was set up can be
-        new rather than missing its history (Figures.coverage, issue #83)."""
+        new rather than missing its history (Figures.coverage, issue #83). Refused until a group of
+        yours holds a category you can use: the Budget page's + is only on a row, so a budget with
+        none had no way to make one."""
+        with self.db.read() as c:
+            if not c.execute("SELECT 1 FROM categories c JOIN category_groups g ON g.id = c.group_id "
+                             "WHERE g.role = 'normal' AND c.hidden = 0").fetchone():
+                raise UserError(NEED_A_CATEGORY)
         self._set_budget_start(start_month)
         with self.db.write(keep_undo=True) as c:
             ledger.income_category(c)

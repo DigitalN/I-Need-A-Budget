@@ -8,14 +8,14 @@ import pytest
 
 import errors
 import service
-from helpers import call, categories
+from helpers import call, categories, finish_setup
 from test_inbox import Budget
 
 
 def _setup(app):
     ids = categories(app, {"Everyday": ["Food"]})
     wallet = call(app, "add_account", "Wallet", "cash", 10000, "2026-09-30")
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     return ids, wallet
 
 
