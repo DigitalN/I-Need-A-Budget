@@ -39,7 +39,9 @@ cd "Application Files" && INAB_DATA_DIR=/tmp/inab-test python3 main.py
 ```
 
 `INAB_DATA_DIR` points at a throwaway data folder (its backups go in it too, never into
-the real Documents, and the budget folder it suggests is beside it: `/tmp/inab-test budget folder`);
+the real Documents, and the budget folder it suggests is beside it: `/tmp/inab-test budget folder`;
+nor does it look for this computer's OneDrive or iCloud Drive: `INAB_SYNC_FOLDERS="OneDrive=/tmp/x"`
+makes up sync folders to suggest it in, several separated by `:` on a Mac, `;` on Windows);
 `INAB_COMPUTER=PC-B` names this computer in the budget folder, for two copies sharing one;
 `INAB_TODAY=YYYY-MM-DD` pins today's date; `INAB_DEBUG=1` turns on the web inspector. Tests (`scripts/tests/`): `python3 -m pytest`.
 
@@ -103,7 +105,9 @@ On a Windows 10 or 11 PC:
    `I-Need-A-Budget-<version>-Setup.exe` under Artifacts.
 2. Open it. It's unsigned, so Windows says "Windows protected your PC": More info → Run anyway.
    It shouldn't ask for an administrator. Leave Open I Need A Budget ticked and finish.
-3. The app opens on onboarding. Start a new budget, in the folder it suggests. Put made-up bank
+3. The app opens on onboarding. Its first step offers Start a new budget in each sync folder this
+   PC has, named by its tool (in Documents when OneDrive keeps Documents), or says there are none.
+   Start a new budget, in the folder it suggests. Put made-up bank
    files in Downloads (`python scripts/demo_data.py --files-only` writes two Quicken files there),
    then Look again: they're listed. Go through the steps to the Dashboard.
 4. Start → I Need A Budget is there. With the app open, open it again from Start: the window
@@ -121,7 +125,7 @@ On a Windows 10 or 11 PC:
 9. Two computers, played by two copies on this PC with data folders of their own. Quit the app,
    then from Git for Windows' bash start a second copy:
    `INAB_DATA_DIR="$TEMP/inab-b" INAB_COMPUTER=PC-B "$LOCALAPPDATA/Programs/I Need A Budget/I Need A Budget.exe"`.
-   Choose Open my budget, then the first copy's budget folder (`Documents\I Need A Budget`): it's
+   Choose Open my budget, then the first copy's budget folder (the one step 3 started it in): it's
    the same budget. Change something and quit. Open the first copy: it has the change. Now open
    both (the second says the budget is open on another computer: Open anyway) and change something
    different in each within a few seconds, before either saves: one asks "This budget changed on
@@ -166,7 +170,8 @@ folder are two previews on two ports, each with its own `--data` and `--computer
 temporary entries to `.claude/launch.json`, and take them out before committing). There's no
 folder dialog: Choose… answers with the folder on the first line of `<data>/choose-folder.txt`,
 every time until it's changed. The folder suggested is `<data> budget folder`, beside the data
-folder. To try a 1.4 copy's first launch of 1.5.0, use `scripts/demo_data.py FOLDER` (a set-up
+folder, and the sync folders it's offered in are only made-up ones: `INAB_SYNC_FOLDERS="OneDrive=<a
+folder>"` in the preview's environment (only folders that are there count). To try a 1.4 copy's first launch of 1.5.0, use `scripts/demo_data.py FOLDER` (a set-up
 budget with no budget folder). A sync tool's doings, and a person's, are files changed by hand: a
 backup, or an older save from a data folder's `Saves/`, copied over `Budget.inab` (older); the file
 deleted (missing); the folder renamed away and back.

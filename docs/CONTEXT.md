@@ -180,9 +180,16 @@ means starting a new budget. The Budget page shows its categories month by month
 
 **Budget folder**:
 The folder you choose for your budget, on any computer. Whatever syncs or backs up that
-folder (OneDrive, iCloud Drive, Dropbox, a drive of your own) takes the budget to your
-other computers and keeps it safe: the app never goes online for it.
-_Avoid_: data folder (that's this computer's own), sync folder, library
+folder (OneDrive, Google Drive, iCloud Drive, Dropbox, a drive of your own) takes the budget to
+your other computers and keeps it safe: the app never goes online for it.
+_Avoid_: data folder (that's this computer's own), sync folder (that's a sync tool's, which the
+budget folder goes inside), library
+
+**Sync tool**:
+What copies a folder to your other computers: OneDrive, Google Drive, iCloud Drive, Dropbox. The
+folder it keeps on this computer is its sync folder; setting up suggests the budget folder inside
+one (in Documents when the tool keeps Documents). A budget folder in none is only on this computer.
+_Avoid_: cloud, cloud storage
 
 **Save**:
 The app putting the budget, whole, into its budget folder: a few seconds after you stop

@@ -532,7 +532,7 @@ def test_the_window_chooses_moves_and_opens_the_budget_folder(tmp_path):
     folder = tmp_path / "Budget"
     a = service(tmp_path, "PC-A")
     assert call(a, "budget_folder")["state"] == "none"
-    assert call(a, "look_in_budget_folder", str(folder)) == {"budget": None, "moved": None}
+    assert call(a, "look_in_budget_folder", str(folder)) == {"budget": None, "moved": None, "synced_by": None}
     assert a.dispatch("move_budget_folder", ["Budget"]) == {"ok": False, "error": "That isn't a folder: choose one."}
     assert call(a, "move_budget_folder", str(folder))["state"] == "saved"
     assert a.settings.get()["budget_folder"] == str(folder)

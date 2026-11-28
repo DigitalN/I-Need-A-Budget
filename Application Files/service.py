@@ -2280,8 +2280,30 @@ class BudgetService:
     @exposed
     def look_in_budget_folder(self, path):
         """What's in a folder someone chose, before moving the budget there or opening it: {'budget': who saved
-        the budget in it and when, or None; 'moved': who moved one away from it, or None}."""
-        return self.folder.look_in(_folder_path(path))
+        the budget in it and when, or None; 'moved': who moved one away from it, or None; 'synced_by': the sync
+        tool that keeps it ("OneDrive"), or None when only this computer has it, as far as the app can tell}."""
+        path = _folder_path(path)
+        return {**self.folder.look_in(path), "synced_by": budget_folder.synced_by(path, self._sync_folders())}
+
+    @exposed
+    def budget_folder_places(self):
+        """Where the window suggests a budget folder, best first: I Need A Budget in each folder a sync tool
+        keeps on this computer, [{'tool': "OneDrive", 'folder': …}] (computer.sync_folders), never the one the
+        budget is in now (Move…). Empty when there are none: setting up then suggests app_info's
+        suggested_folder."""
+        found = self._sync_folders()
+        log.info("Sync folders on this computer: %s", ", ".join(f.tool for f in found) or "none")
+        return [{"tool": f.tool, "folder": str(f.place)} for f in budget_folder.places(found, self.folder.folder)]
+
+    def _sync_folders(self):
+        """The folders this computer's sync tools keep (main.py's hook: computer.sync_folders, or made-up
+        ones), or none: without the hook (the tests) nothing is looked for."""
+        found = self.hooks.get("sync_folders")
+        try:
+            return list(found()) if found else []
+        except Exception:
+            log.warning("Couldn't look for the folders sync tools keep", exc_info=True)
+            return []
 
     @exposed
     def move_budget_folder(self, path, old_folder_gone=False):

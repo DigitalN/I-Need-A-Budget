@@ -10,12 +10,26 @@ pure parts are tested on either.
 Everything that's the same on both (when to back up, asking the page before quitting, when
 to check for updates, GitHub's answers, the token's shape) stays where it was: main.py,
 updater.py, settings.py. A Windows method that raises NotImplementedError belongs to the
-Windows app (#187).
+Windows app (#187). What both systems do with the sync folders each one finds (where the
+window suggests the budget folder) is below the interface, pure.
 """
 
+import json
+import os
+import re
 import sys
+from pathlib import Path
+from typing import NamedTuple
 
 APP_NAME = "I Need A Budget"
+
+
+class SyncFolder(NamedTuple):
+    """A folder a sync tool keeps on this computer and copies to the person's others: where the
+    window suggests the budget folder (Computer.sync_folders)."""
+    tool: str     # as the person knows it: "OneDrive", "Google Drive", "iCloud Drive", "Dropbox", "OneDrive - Contoso"
+    folder: Path  # the folder it keeps
+    place: Path   # the budget folder suggested in it: I Need A Budget there, or in Documents when the tool keeps Documents
 
 
 class Computer:
@@ -44,6 +58,12 @@ class Computer:
 
     def downloads_dir(self):
         """The person's Downloads folder, as the system has it (Settings' default)."""
+        raise NotImplementedError
+
+    def sync_folders(self):
+        """The folders this computer's sync tools keep (OneDrive, Google Drive, iCloud Drive, Dropbox),
+        as SyncFolder, best first (sync_folders_found): where the window suggests the budget folder.
+        Only looks: it never makes or writes anything. Empty when there are none."""
         raise NotImplementedError
 
     def machine_id(self):
@@ -174,6 +194,70 @@ class Computer:
         """Puts the update where `app` is: in one step on a Mac, and on Windows by its installer,
         once this process has exited. Raises OSError when it can't."""
         raise NotImplementedError
+
+
+# ── sync folders (pure: what both systems' sync_folders do with what each one found) ──
+
+def sync_folders_found(found, documents=None):
+    """SyncFolder for each `(tool, folder)` a system found, best first: only folders that are
+    there, each once (OneDrive's environment variables name one folder two ways), and first the
+    one whose tool keeps `documents` (Windows' Documents moved into OneDrive, a Mac's Desktop &
+    Documents in iCloud Drive), which suggests the budget folder in Documents, where people look."""
+    kept = []
+    for tool, folder in found:
+        folder = Path(folder)
+        if not _is_dir(folder) or any(_same(folder, k.folder) for k in kept):
+            continue
+        keeps = documents is not None and _keeps(folder, Path(documents))
+        kept.append(SyncFolder(tool, folder, (Path(documents) if keeps else folder) / APP_NAME))
+    return sorted(kept, key=lambda k: documents is None or k.place.parent != Path(documents))
+
+
+def onedrive_name(name):
+    """What a OneDrive folder's name says it is: "OneDrive" for the person's own ("OneDrive",
+    Windows' "OneDrive - Personal", a Mac's "OneDrive-Personal"), "OneDrive - Contoso" for a work or
+    school one ("OneDrive - Contoso", a Mac's "OneDrive-Contoso")."""
+    match = re.fullmatch(r"OneDrive\s*-\s*(.+)", str(name).strip(), re.IGNORECASE)
+    org = match[1].strip() if match else ""
+    return "OneDrive" if org.lower() in ("", "personal") else f"OneDrive - {org}"
+
+
+def dropbox_folders(info_file):
+    """The folders Dropbox's info.json at `info_file` names, the person's own first, then a team's:
+    [] when it isn't there or isn't one."""
+    try:
+        info = json.loads(Path(info_file).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(info, dict):
+        return []
+    accounts = [info.get(kind) for kind in ("personal", "business")]
+    return [a["path"] for a in accounts if isinstance(a, dict) and isinstance(a.get("path"), str) and a["path"]]
+
+
+def _is_dir(path):
+    try:
+        return Path(path).is_dir()
+    except OSError:  # a drive that won't answer
+        return False
+
+
+def _same(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def _keeps(folder, documents):
+    """Whether a sync tool's `folder` keeps Documents: Documents is inside it (Windows' Known Folder
+    moved into OneDrive), or it has Documents itself under that name (iCloud Drive's Documents is a
+    link to a Mac's ~/Documents)."""
+    try:
+        where = documents.resolve()
+        return where.is_relative_to(folder.resolve()) or (folder / documents.name).resolve() == where
+    except (OSError, RuntimeError):
+        return False
 
 
 _this = None
