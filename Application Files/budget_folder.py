@@ -132,8 +132,8 @@ SAVES = "Saves"               # in the data folder
 COMPUTER_FILE = "computer.json"  # in the data folder: this computer's id in saves
 KEPT_SAVES = 10               # besides the one this computer started from and the other one
 SAVE_AFTER = 5                # seconds without a change before saving
-REPLACE_TRIES = 40            # × REPLACE_WAIT: how long a file Windows or a sync tool holds is waited for
-REPLACE_WAIT = 0.25
+REPLACE_TRIES = backups.HELD_TRIES  # × REPLACE_WAIT: how long a file Windows or a sync tool holds is waited for
+REPLACE_WAIT = backups.HELD_WAIT
 SAVE_KEY = backups.SAVE_KEY   # meta: this computer's save (its last save or take)
 LANDED_KEY = backups.LANDED_KEY  # meta: the save in the folder this computer's save is, or saves over
 NO_SAVE = "no-save-"          # a budget file nothing is kept about (a backup copied in): no-save-<its contents>
@@ -1004,11 +1004,13 @@ class BudgetFolder:
             _remove(target / MOVED_NOTE, self._sleep)  # one an earlier move out of it left
             self._use(target)
             for leftovers in (old_backups, self.db.path.parent / backups.OLD_FOLDER_NAME):
-                _try(f"Moving the backups from {leftovers}", lambda: backups.move_old(leftovers, target / BACKUPS))
-            _try("Moving the imported files", lambda: _move_tree(self.data_dir / IMPORTED_FILES, target / IMPORTED_FILES))
+                _try(f"Moving the backups from {leftovers}",
+                     lambda: backups.move_old(leftovers, target / BACKUPS, self._sleep))
+            _try("Moving the imported files",
+                 lambda: _move_tree(self.data_dir / IMPORTED_FILES, target / IMPORTED_FILES, self._sleep))
             if old is not None:
                 _try(f"Moving the imported files from {old}",
-                     lambda: _move_tree(old / IMPORTED_FILES, target / IMPORTED_FILES))
+                     lambda: _move_tree(old / IMPORTED_FILES, target / IMPORTED_FILES, self._sleep))
                 _try(f"Leaving {old}", lambda: self._leave(old))
             log.info("Moved the budget to %s", target)
             return self.check(wait=False)
@@ -1216,19 +1218,19 @@ class BudgetFolder:
     def _bring_leftovers(self, folder):
         """What waited in this computer's data folder while the budget folder couldn't be reached."""
         _try("Moving the backups that waited", lambda: backups.move_old(
-            self.db.path.parent / backups.OLD_FOLDER_NAME, folder / BACKUPS))
+            self.db.path.parent / backups.OLD_FOLDER_NAME, folder / BACKUPS, self._sleep))
         _try("Moving the imported files that waited", lambda: _move_tree(
-            self.data_dir / IMPORTED_FILES, folder / IMPORTED_FILES))
+            self.data_dir / IMPORTED_FILES, folder / IMPORTED_FILES, self._sleep))
 
     def _bring_from(self, old, folder):
         """What went into the folder the budget moved out of after the move, from a computer that
         hadn't heard of it yet (a save of its own, a copy put away, a file it imported, a backup copied
         in), follows the budget: its backups, then its budgets into Backups/ (`_bring_budgets`: the move
         stands), then its imported files."""
-        _try(f"Moving the backups left in {old}", lambda: backups.move_old(old / BACKUPS, folder / BACKUPS))
+        _try(f"Moving the backups left in {old}", lambda: backups.move_old(old / BACKUPS, folder / BACKUPS, self._sleep))
         _try(f"Keeping the budgets left in {old}", lambda: self._bring_budgets(old))
         _try(f"Moving the imported files left in {old}", lambda: _move_tree(
-            old / IMPORTED_FILES, folder / IMPORTED_FILES))
+            old / IMPORTED_FILES, folder / IMPORTED_FILES, self._sleep))
 
     def _saves_dir(self):
         return self.db.path.parent / SAVES
@@ -1394,10 +1396,11 @@ def _write_json(path, data, sleep=time.sleep):
         _discard(partial)
 
 
-def _move_tree(old, new):
+def _move_tree(old, new, sleep=time.sleep):
     """Moves every file under `old` to the same place under `new` (one already there that's the same
     isn't copied twice; another of the same name gets a free name), then removes the folders left
-    empty. Returns how many moved."""
+    empty (`backups.remove_folder`: a sync tool may hold one for a moment), saying in the log why one
+    is left. Returns how many moved."""
     old, new = Path(old), Path(new)
     if not old.is_dir() or (new.exists() and _same(old, new)) or _inside(new, old):
         return 0
@@ -1414,9 +1417,10 @@ def _move_tree(old, new):
             target = _free_name(target)
         _move_file(path, target)
         moved += 1
-    for folder in sorted((p for p in old.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
-        _try_rmdir(folder)
-    _try_rmdir(old)
+    for folder in sorted((p for p in old.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True) + [old]:
+        why = backups.remove_folder(folder, sleep)
+        if why:
+            log.warning("Left %s: %s", folder, why)
     if moved:
         log.info("Moved %d file%s from %s to %s", moved, "" if moved == 1 else "s", old, new)
     return moved
@@ -1439,13 +1443,6 @@ def _free_name(path):
     while (candidate := path.with_name(f"{path.stem} ({n}){path.suffix}")).exists():
         n += 1
     return candidate
-
-
-def _try_rmdir(folder):
-    try:
-        folder.rmdir()
-    except OSError:
-        pass
 
 
 def _try(what, step):
