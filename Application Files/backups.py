@@ -87,6 +87,8 @@ NOT_A_CHANGE_COLUMNS = {  # nor what only shows the budget: a launch on a settle
 }
 NOT_THE_BUDGET = ("undo_log", "undo_groups", "undo_state")  # this session's undo, cleared at launch
 SIDE_FILES = ("-wal", "-shm", "-journal")  # what SQLite leaves beside a database someone opened
+HELD_TRIES = 40               # × HELD_WAIT: how long a file or folder Windows or a sync tool holds is waited for
+HELD_WAIT = 0.25
 
 _STAMP = "%Y-%m-%d-%H-%M-%S"
 _MADE_AT = re.compile(
@@ -330,8 +332,9 @@ def _ours_or_old(path, tag):
         return False
 
 
-def move_old(old, new):
-    """Moves every file from the old backups folder into `new`, then removes the old folder.
+def move_old(old, new, sleep=time.sleep):
+    """Moves every file from the old backups folder into `new`, then removes the old folder
+    (`remove_folder`: a sync tool may hold it for a moment once it's empty).
     A backup takes along the side files beside it that hold anything (`_holds_something`);
     the others are dropped, like copies left half made. It can stop at any point and run again: a
     file leaves the old folder only once it's complete in the new one, and one already there
@@ -358,11 +361,45 @@ def move_old(old, new):
         moved += not same
     if moved:
         log.info("Moved %d backup%s from %s to %s", moved, "" if moved == 1 else "s", old, new)
-    try:
-        old.rmdir()
-    except OSError:
-        log.warning("Left %s: something in it couldn't be moved", old)
+    why = remove_folder(old, sleep)
+    if why:
+        log.warning("Left %s: %s", old, why)
     return moved
+
+
+def remove_folder(folder, sleep=time.sleep, tries=HELD_TRIES, wait=HELD_WAIT):
+    """Removes a folder a move emptied. On Windows a sync tool (OneDrive) or an antivirus that saw
+    it emptied can hold it for a moment, so an empty one is tried again for a while, as a file is
+    (budget_folder._replace); one with something still in it isn't. Returns None once it's gone (or
+    was never there), else why it's left, for the log: what's still in it, or that it's empty but
+    couldn't be removed, with the error."""
+    for attempt in range(tries):
+        try:
+            os.rmdir(folder)
+            return None
+        except FileNotFoundError:
+            return None
+        except OSError as e:
+            try:
+                left = sorted(path.name for path in Path(folder).iterdir())
+            except FileNotFoundError:
+                return None
+            except OSError:
+                left = []  # can't be listed: tried again like an empty one
+            if left:
+                return _still_in_it(left)
+            if attempt == tries - 1:
+                return f"it's empty but couldn't be removed ({e})"
+            sleep(wait)
+
+
+def _still_in_it(left):
+    """What a folder still has, for the log: up to three names, and how many more."""
+    if len(left) == 1:
+        return f"{left[0]} is still in it"
+    if len(left) <= 3:
+        return f"{', '.join(left[:-1])} and {left[-1]} are still in it"
+    return f"{', '.join(left[:3])} and {len(left) - 3} more are still in it"
 
 
 def _free_name(path):

@@ -148,7 +148,9 @@ All in `Application Files/`:
   the one kept in meta at the last backup, or the file that backup made, whose name is kept
   there too, is in neither backups folder), one complete file each (`VACUUM INTO`, then
   renamed), `prune` (four months; the `-wal`/`-shm` SQLite leaves beside a backup opened in
-  place go with it), `move_old` (the data folder's old `Backups/`).
+  place go with it), `move_old` (the data folder's old `Backups/`), `remove_folder` (a folder a
+  move emptied, tried again while a sync tool holds it, as budget_folder.py does a file; the log
+  says what's still in one it leaves).
   `scripts/tests/test_backups.py` covers it, every way of quitting included.
 - `budget_folder.py`: the budget folder ([ADR 0008](../docs/adr/0008-the-budget-lives-in-a-folder-you-choose.md),
   issue #183; the window's side is #189's, below). `BudgetFolder` saves the working

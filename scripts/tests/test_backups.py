@@ -17,6 +17,7 @@ import pytest
 import backups
 import computer
 from db import SCHEMA_VERSION, Database
+from helpers import held_folders
 
 MAIN = Path(__file__).resolve().parents[2] / "Application Files" / "main.py"
 QUIT = datetime(2026, 11, 8, 14, 32, 5)
@@ -489,6 +490,78 @@ def test_a_backup_that_cant_be_moved_keeps_its_side_files(tmp_path, monkeypatch)
     backups.prune(new, date(2026, 11, 8))
     assert names(old) == ["budget-2026-10-30.db", "budget-2026-10-30.db-shm", "budget-2026-10-30.db-wal"]
     assert names(new) == []
+
+
+# ── the old folder, once it's emptied ──
+
+def warnings_in(caplog):
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+
+def test_an_emptied_folder_a_sync_tool_holds_goes_once_it_lets_go(tmp_path, monkeypatch, caplog):
+    """On Windows OneDrive can hold Documents' backups folder for a moment once it sees it emptied (the
+    budget moving into its folder): it's tried again, not left behind for good."""
+    old, new = tmp_path / "Documents" / backups.FOLDER_NAME, tmp_path / "Budget" / "Backups"
+    touch(old, *OLD)
+    held = held_folders(monkeypatch, 3, old)
+    waited = []
+    with caplog.at_level(logging.INFO, logger="inab"):
+        assert backups.move_old(old, new, sleep=waited.append) == len(OLD)
+    assert not old.exists() and held[old] == 0
+    assert waited == [backups.HELD_WAIT] * 3
+    assert warnings_in(caplog) == []
+
+
+def test_an_emptied_folder_held_for_good_is_left_and_the_log_says_why(tmp_path, monkeypatch, caplog):
+    old, new = tmp_path / "Documents" / backups.FOLDER_NAME, tmp_path / "Budget" / "Backups"
+    touch(old, *OLD)
+    held_folders(monkeypatch, None, old)
+    waited = []
+    with caplog.at_level(logging.INFO, logger="inab"):
+        assert backups.move_old(old, new, sleep=waited.append) == len(OLD)
+    assert names(old) == [] and len(waited) == backups.HELD_TRIES - 1
+    assert names(new) == sorted(OLD)
+    [said] = warnings_in(caplog)
+    assert said.startswith(f"Left {old}: it's empty but couldn't be removed ("), said
+    assert "being used by another process" in said
+
+
+@pytest.mark.parametrize("arrived, said", [
+    (["budget-2026-11-20-07-15-00 PC-B.db"], "budget-2026-11-20-07-15-00 PC-B.db is still in it"),
+    (["budget-2026-11-20-07-15-00 PC-B.db", "budget-2026-11-21-07-15-00 PC-B.db"],
+     "budget-2026-11-20-07-15-00 PC-B.db and budget-2026-11-21-07-15-00 PC-B.db are still in it"),
+    ([f"budget-2026-11-2{day}-07-15-00 PC-B.db" for day in range(5)],
+     "budget-2026-11-20-07-15-00 PC-B.db, budget-2026-11-21-07-15-00 PC-B.db, "
+     "budget-2026-11-22-07-15-00 PC-B.db and 2 more are still in it"),
+])
+def test_a_folder_something_arrived_in_says_what_and_isnt_tried_again(tmp_path, monkeypatch, caplog, arrived, said):
+    """Backups another computer made, synced in while this one moved the others: the folder stays,
+    and the log names what's in it. Waiting wouldn't help: they don't go by themselves."""
+    old, new = tmp_path / "Documents" / backups.FOLDER_NAME, tmp_path / "Budget" / "Backups"
+    touch(old, *OLD)
+    real_rmdir = os.rmdir
+
+    def synced_in(path, *args, **kwargs):
+        if Path(path) == old:
+            touch(old, *arrived)
+        return real_rmdir(path, *args, **kwargs)  # refused: the folder isn't empty
+
+    monkeypatch.setattr(os, "rmdir", synced_in)
+    waited = []
+    with caplog.at_level(logging.INFO, logger="inab"):
+        assert backups.move_old(old, new, sleep=waited.append) == len(OLD)
+    assert names(old) == sorted(arrived) and waited == []
+    assert warnings_in(caplog) == [f"Left {old}: {said}"]
+
+
+def test_a_folder_put_in_the_old_backups_folder_stays_with_it(tmp_path, caplog):
+    old, new = tmp_path / "Documents" / backups.FOLDER_NAME, tmp_path / "Budget" / "Backups"
+    touch(old, *OLD)
+    touch(old / "Kept by hand", "budget-2026-09-01.db")  # a folder isn't a backup: it isn't moved
+    with caplog.at_level(logging.INFO, logger="inab"):
+        assert backups.move_old(old, new, sleep=lambda s: pytest.fail("waited")) == len(OLD)
+    assert names(old) == ["Kept by hand"]
+    assert warnings_in(caplog) == [f"Left {old}: Kept by hand is still in it"]
 
 
 # ── the old folder in the data folder ──

@@ -5,6 +5,7 @@ a second folder copied from the first stands in for the same synced folder seen 
 (at another path, or before the sync tool has caught up). Made-up data, throwaway folders."""
 
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -22,7 +23,7 @@ import budget_folder
 from budget_folder import FILE_NAME, BudgetFolder, NotABudget
 from db import SCHEMA_VERSION, Database
 from errors import UserError
-from helpers import bank_csv, call, write
+from helpers import bank_csv, call, held_folders, write
 from service import BudgetService
 from settings import Settings
 
@@ -489,6 +490,45 @@ def test_a_file_held_too_long_is_saved_at_the_next_look(tmp_path, monkeypatch):
     assert names(folder) == [a._note_name(), FILE_NAME] and categories_in(folder / FILE_NAME) == []
     assert a.check(wait=False)["state"] == "saved"  # two more tries, then it goes
     assert categories_in(folder / FILE_NAME) == ["Groceries"]
+
+
+def test_folders_a_sync_tool_holds_once_emptied_go_when_it_lets_go(tmp_path, monkeypatch, caplog):
+    """On Windows OneDrive can hold a folder it just saw emptied for a moment: Documents' backups
+    folder as the budget first moves into its folder, then the Backups/ and Imported Files/ of a folder
+    it moves out of. Each is tried again, so none is left behind empty."""
+    documents = tmp_path / "Documents" / "I Need A Budget Backups"
+    old, new = tmp_path / "Old" / "Budget", tmp_path / "New" / "Budget"
+    month = old / "Imported Files" / "2026-11"
+    waited = []
+    a = computer(tmp_path, "PC-A", sleep=waited.append)
+    a.db.backup_dir = documents  # where main.py put them until 1.5.0
+    add_category(a.db, "Groceries")
+    made = backups.make(a.db)
+    held = held_folders(monkeypatch, 3, documents, old / "Backups", month, month.parent)
+    caplog.set_level(logging.WARNING, logger="inab")
+    a.move_to(old)
+    assert not documents.exists() and held[documents] == 0
+    kept = write_kept(month, "2026-11-26 101500 statement.ofx")
+    assert a.move_to(new)["state"] == "saved"
+    assert names(old) == [".Budget moved.json"] and set(held.values()) == {0}
+    assert names(new / "Backups") == [made.name] and names(new / "Imported Files" / "2026-11") == [kept.name]
+    assert waited == [budget_folder.REPLACE_WAIT] * 12 and caplog.text == ""
+
+
+def test_an_emptied_folder_held_for_good_stays_and_the_log_says_why(tmp_path, monkeypatch, caplog):
+    old, new = tmp_path / "Old" / "Budget", tmp_path / "New" / "Budget"
+    a = computer(tmp_path, "PC-A")
+    a.move_to(old)
+    kept = write_kept(old / "Imported Files" / "2026-11", "2026-11-26 101500 statement.ofx")
+    held_folders(monkeypatch, None, kept.parent)
+    caplog.set_level(logging.WARNING, logger="inab")
+    assert a.move_to(new)["state"] == "saved"  # the move itself is done: only tidying is left
+    assert names(old / "Imported Files") == ["2026-11"] and names(kept.parent) == []
+    assert names(new / "Imported Files" / "2026-11") == [kept.name]
+    said = [r.getMessage() for r in caplog.records]
+    assert len(said) == 2, said
+    assert said[0].startswith(f"Left {kept.parent}: it's empty but couldn't be removed ("), said
+    assert said[1] == f"Left {old / 'Imported Files'}: 2026-11 is still in it"
 
 
 @pytest.mark.parametrize("separator", ["/", "\\"])
