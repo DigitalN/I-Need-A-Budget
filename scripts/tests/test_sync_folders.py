@@ -218,6 +218,16 @@ def test_the_window_is_offered_each_sync_folder_and_told_which_keeps_a_folder(tm
     assert call(service, "budget_folder_places") == [{"tool": "Dropbox", "folder": str(dropbox / APP_NAME)}]
 
 
+def test_the_page_says_when_only_this_computer_has_the_budget():
+    """Said once the budget is there, never asked, and up long enough to read (toast's `long`)."""
+    page = (MAIN.parent / "index.html").read_text(encoding="utf-8")
+    assert "if (look.synced_by) toast(`Your budget is in ${where}`);" in page
+    assert ("else toast(`Your budget is in ${where}. That folder isn't in OneDrive, Google Drive, iCloud Drive or "
+            "Dropbox: only this computer has it.`, { long: true });") in page
+    assert "buttons.length || opts.long ? 7000" in page
+    assert page.count("call('budget_folder_places')") == 3  # setting up, the 1.5.0 pop-up, Move…
+
+
 def test_without_the_hook_nothing_is_looked_for(tmp_path, monkeypatch):
     monkeypatch.setattr(computer.Computer, "sync_folders", lambda self: pytest.fail("looked for real ones"))
     service = a_service(tmp_path)
