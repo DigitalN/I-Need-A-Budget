@@ -43,6 +43,10 @@ EXPOSED = {}
 # they take its lock and may take another computer's save themselves.
 FOLDER_REQUESTS = {"budget_folder", "look_in_budget_folder", "move_budget_folder", "open_budget_folder",
                    "keep_this_budget", "keep_other_budget", "save_budget_again"}
+# The requests that open the system's file dialog (_choose_files) take their turn only once it's closed. It
+# waits on the window's thread, where a log-off or shutdown backs up and saves, which waits for the requests
+# under way: with a turn held across the dialog, neither could happen while it was open.
+CHOOSING_REQUESTS = {"choose_and_import", "learn_actual_file"}
 
 
 def exposed(fn):
@@ -170,11 +174,12 @@ class BudgetService:
         #139: the step ⌘Z would undo next was then something else you did). A read, or a change
         that isn't an undo step (a note saved as it's typed), has no `step`. Every request but the
         budget folder's shares the budget (self.turns): another computer's save is never taken between
-        one's read and its write."""
+        one's read and its write. The file dialog's take their turn themselves, once it's closed
+        (CHOOSING_REQUESTS)."""
         fn = EXPOSED.get(name)
         if fn is None:
             return {"ok": False, "error": f"Unknown request: {name}"}
-        with nullcontext() if name in FOLDER_REQUESTS else self.turns.shared():
+        with nullcontext() if name in FOLDER_REQUESTS or name in CHOOSING_REQUESTS else self.turns.shared():
             return self._run(name, fn, args)
 
     def _run(self, name, fn, args):
@@ -695,11 +700,19 @@ class BudgetService:
 
     @exposed
     def choose_and_import(self):
-        chooser = self.hooks.get("choose_files")
-        paths = chooser() if chooser else []
+        """Onboarding's Choose…: the files chosen in the system's file dialog are imported, and moved into
+        Imported Files."""
+        paths = self._choose_files()
         if not paths:
             return None
-        return self.import_files(paths, archive=True)
+        with self.turns.shared():
+            return self.import_files(paths, archive=True)
+
+    def _choose_files(self):
+        """The files chosen in the system's file dialog (main.py's choose_files hook; none in the preview), never
+        while sharing the budget: only from CHOOSING_REQUESTS, which take their turn once it's closed."""
+        chooser = self.hooks.get("choose_files")
+        return list(chooser() or []) if chooser else []
 
     # ── CSVs that need setting up ──
 
@@ -2461,11 +2474,13 @@ class BudgetService:
 
     @exposed
     def learn_actual_file(self):
-        chooser = self.hooks.get("choose_files")
-        paths = chooser() if chooser else []
+        """Settings' Learn from Actual: the files chosen in the system's file dialog are learnt from (a bank file
+        is imported), and left where they are."""
+        paths = self._choose_files()
         if not paths:
             return None
-        return self.import_files(paths, archive=False)
+        with self.turns.shared():
+            return self.import_files(paths, archive=False)
 
 
 def _sha_or_none(path):
