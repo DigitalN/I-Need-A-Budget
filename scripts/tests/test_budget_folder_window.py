@@ -5,13 +5,16 @@ the folder is older than this one" or "This budget changed on two computers", wi
 nothing itself: a side with nothing to show is still asked about (ADR 0008's rules are the only ones).
 Two data folders sharing one budget folder stand in for two computers. Made-up data, throwaway folders."""
 
+import inspect
 import json
 import shutil
+import threading
 
 import backups
+import service
 from budget_folder import FILE_NAME, SAVES
 from db import Database
-from helpers import call
+from helpers import bank_csv, call, write
 from service import BudgetService
 from settings import Settings
 
@@ -144,3 +147,61 @@ def test_the_question_is_none_until_it_is_worked_out(tmp_path):
     assert call(b, "budget_folder_question") is None
     b.budget_folder_look()
     assert call(b, "budget_folder_question")["state"] == "two_computers"
+
+
+WAIT = 10  # seconds at most for what waits on another thread
+
+
+def test_an_open_file_dialog_holds_nothing_up_and_what_is_chosen_is_imported_in_its_turn(tmp_path):
+    """Choose… and Learn from Actual open the system's file dialog (service.CHOOSING_REQUESTS), which waits on
+    the window's thread, so their turn (budget_folder.Turns) comes once it's closed: while it's open, the
+    watcher's look takes another computer's save, which waits for the requests under way. What's chosen is
+    then imported sharing the budget like any request: no take lands in the middle of it."""
+    folder, a, b = two_computers(tmp_path)
+    add_category(a, "Rent")
+    a.budget_folder_look(now=True)
+    chosen = write(tmp_path, "Chequing.CSV", bank_csv([("10/05/2026", "SAMPLE BAKERY", "SAMPLE BAKERY", "-4.50")]))
+    opened, closing = threading.Event(), threading.Event()
+
+    def dialog():
+        opened.set()
+        closing.wait(WAIT)
+        return [str(chosen)]
+
+    importing, shared = b.import_files, []
+
+    def import_files(paths, archive=True):  # a take waits for it
+        def take():
+            with b.turns.alone():
+                pass
+        taking = threading.Thread(target=take, daemon=True)
+        taking.start()
+        taking.join(0.3)
+        shared.append(taking.is_alive())
+        return importing(paths, archive)
+
+    b.hooks["choose_files"], b.import_files = dialog, import_files
+    answers, looks = [], []
+    choosing = threading.Thread(target=lambda: answers.append(b.dispatch("choose_and_import")), daemon=True)
+    choosing.start()
+    assert opened.wait(WAIT)
+    looking = threading.Thread(target=lambda: looks.append(b.budget_folder_look()), daemon=True)
+    looking.start()
+    looking.join(WAIT)
+    assert looks and looks[0]["took"]["computer"] == "PC-A" and categories(b) == ["Groceries", "Rent"]
+    assert not closing.is_set()  # taken with the dialog still open
+
+    closing.set()
+    choosing.join(WAIT)
+    assert answers[0]["ok"] and shared == [True]
+    with b.db.read() as c:
+        assert c.execute("SELECT COUNT(*) FROM transactions").fetchone()[0] == 1
+
+
+def test_only_the_requests_that_take_their_turn_after_it_open_the_file_dialog():
+    """A request opening it while sharing the budget would hold up every save and take as long as it's open, and
+    a log-off with it open could never back up or save (main.py's _back_up)."""
+    source = inspect.getsource(service)
+    opening = {name for name, fn in service.EXPOSED.items() if "_choose_files(" in inspect.getsource(fn)}
+    assert opening == service.CHOOSING_REQUESTS
+    assert source.count('hooks.get("choose_files")') == 1  # only in _choose_files

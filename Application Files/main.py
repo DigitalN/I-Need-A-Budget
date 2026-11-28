@@ -134,12 +134,8 @@ class Api:
         """As the page quits, once what you were typing is saved: the budget is saved into its
         folder now, and the state says whether the page asks first (changed on two computers, or
         an older one put back: only once you've chosen can it be saved). Not a request: a save
-        waits for the requests under way (budget_folder.Turns)."""
-        try:
-            return self._app._service.budget_folder_look(now=True)
-        except Exception:
-            log.exception("Saving the budget before quitting failed")
-            return None
+        waits for the requests under way (budget_folder.Turns). See BudgetApp._look_before_quit."""
+        return self._app._look_before_quit()
 
 
 class BudgetApp:
@@ -174,8 +170,10 @@ class BudgetApp:
             "set_github_token": self._set_github_token,
             "sync_folders": self._sync_folders,
         })
-        self._folder_round = threading.Lock()  # one look at the budget folder at a time: the watcher's, or quit's
-        self._folder_watching = False          # the watcher looks once the window is there, and stops at quit
+        # One look at the budget folder at a time: the watcher's round, or the page's as it quits (_look_before_quit).
+        # Neither waits on the window's thread inside it, as a quit there (_back_up) waits for it.
+        self._folder_round = threading.Lock()
+        self._folder_watching = False  # looked at once the window is there, until a quit's save (_back_up)
         # Before anything else can change the budget: backups.at_launch, then another computer's newer save is
         # taken, or what a session that didn't quit normally changed is saved. It never stops the app opening.
         try:
@@ -213,6 +211,8 @@ class BudgetApp:
         return self._computer.sync_folders() if REAL_SYNC_FOLDERS else budget_folder.made_up_sync_folders()
 
     def _choose_files(self):
+        """The system's file dialog, for the requests that start with one: it waits on the window's
+        thread, so they take their turn only once it's closed (service.CHOOSING_REQUESTS)."""
         import webview
 
         result = self._window.create_file_dialog(
@@ -438,14 +438,31 @@ class BudgetApp:
     def _back_up(self):
         """A backup if the budget changed since the newest one, then a save into the budget folder
         if it changed since the last save, and this computer's note taken out of the folder
-        (budget_folder.at_quit). The watcher stops first: a look after this would leave the note
-        again."""
+        (budget_folder.at_quit). The folder is looked at no more first, once a look under way is
+        done: a look after this would leave the note again. On the window's thread for a log-off or
+        shutdown, so what it waits for never waits on that thread: a look (_folder_round), and the
+        requests under way (budget_folder.Turns; the file dialog's take theirs once it's closed,
+        service.CHOOSING_REQUESTS)."""
         with self._folder_round:
             self._folder_watching = False
         try:
             self._service.budget_folder_at_quit()
         except Exception:
             log.exception("Backing up and saving at quit failed")
+
+    def _look_before_quit(self):
+        """The page's look as it quits (Api.look_before_quit): the state, or None when there's nothing
+        to ask (the page then quits). In its turn with the watcher's round (_folder_round), as both
+        work out the question (service._what_each_changed); never once a quit has saved (a log-off
+        while the page was saving what you typed), which would leave this computer's note again."""
+        with self._folder_round:
+            if not self._folder_watching:
+                return None
+            try:
+                return self._service.budget_folder_look(now=True)
+            except Exception:
+                log.exception("Saving the budget before quitting failed")
+                return None
 
     def _restore_frame(self):
         """Just before the window first shows (on the main thread): puts it back the size and

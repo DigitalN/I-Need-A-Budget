@@ -9,6 +9,10 @@ import os
 import shutil
 import sqlite3
 import sys
+import threading
+import time
+import types
+from contextlib import suppress
 from datetime import date, datetime
 from pathlib import Path
 
@@ -856,12 +860,20 @@ def start_app(monkeypatch, tmp_path, budget_folder=None):
     return main, app, app._computer
 
 
+def the_page_quits(main, app):
+    """What the page does once it's asked (quitWhenSaved): what you were typing is saved, it looks at the
+    budget folder (askBeforeQuitting: the save into it, and whether it asks first), then Api.quit."""
+    api = main.Api(app)
+    assert (api.look_before_quit() or {}).get("state") not in ("older", "two_computers")  # nothing to ask
+    api.quit()
+
+
 def quit_by(route, main, app, this_computer, monkeypatch):
     asked = []
     monkeypatch.setattr(app, "_ask_page_to_quit", lambda: asked.append(route) or False)  # a page that's there
     if route == "close button":
         assert app._on_closing() is False and asked  # the page saves what you were typing, then quits
-        main.Api(app).quit()
+        the_page_quits(main, app)
         assert this_computer.terminated
     elif route in ("⌘Q", "Quit in the Dock"):  # the Dock's comes as an Apple event with no reason
         import AppKit
@@ -869,7 +881,7 @@ def quit_by(route, main, app, this_computer, monkeypatch):
         event = AppleEvent(None) if route == "Quit in the Dock" else None
         assert the_mac_asks_to_quit(monkeypatch, app, event) == AppKit.NSTerminateCancel
         assert asked and not app._updater.installs  # nothing until the page answers
-        main.Api(app).quit()
+        the_page_quits(main, app)
         assert this_computer.terminated
     elif route == "Restart now":
         app._restart_into_update()
@@ -884,7 +896,7 @@ def quit_by(route, main, app, this_computer, monkeypatch):
         windows_sends(window, SC_CLOSE)
         assert not window.IsDisposed  # open while the page saves what you were typing
         assert asked and not app._updater.installs  # nothing until the page answers
-        main.Api(app).quit()  # Windows.quit(): Close() comes back through FormClosing, which lets it close
+        the_page_quits(main, app)  # Windows.quit(): Close() comes back through FormClosing, which lets it close
         assert window.IsDisposed and asked == [route]
     elif route == "Task Manager":  # straight away, without asking the page: Windows is waiting
         window = a_windows_window(monkeypatch, app)
@@ -1062,6 +1074,102 @@ def test_the_budget_folder_watcher_tells_the_page_and_stops_looking_at_quit(tmp_
     assert sent[0][1]["took"]["computer"] == "PC-B" and categories_in(main.DATA_DIR / "budget.db") == ["Rent"]
     assert not [n for n in names(folder) if n.startswith(".Budget open on PC-A")]
     assert rounds == [main.WATCH_EVERY] * 3
+
+
+DIALOG_OPEN = 15  # seconds the made-up file dialog stays open at most: a quit that waited for it would see it close
+
+
+class FileDialog:
+    """The system's file dialog (main.py's choose_files hook) as a request opens it: open on the request's
+    thread until the test closes it, as pywebview's create_file_dialog waits on the window's thread. A log-off
+    or shutdown still reaches that thread while it's open: the dialog runs the window's messages."""
+
+    def __init__(self):
+        self.opened, self.closing, self.closed_by_itself = threading.Event(), threading.Event(), None
+
+    def __call__(self):
+        self.opened.set()
+        self.closed_by_itself = not self.closing.wait(DIALOG_OPEN)
+        return []  # nothing chosen
+
+
+def a_watcher_round(main, app, monkeypatch):
+    """One round of the budget folder's watcher (_watch_folder), on its own thread, as the app runs it."""
+    def stop(seconds):
+        raise _Stop
+
+    def watch():
+        with suppress(_Stop):
+            app._watch_folder()
+
+    monkeypatch.setattr(app, "_send", lambda event, payload: None)
+    monkeypatch.setattr(main, "time", types.SimpleNamespace(sleep=stop, monotonic=time.monotonic))
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    return watcher
+
+
+@pytest.mark.parametrize("request_name", ["choose_and_import", "learn_actual_file"])
+@pytest.mark.parametrize("route", ROUTES)
+def test_every_way_of_quitting_with_a_file_dialog_open_backs_up_and_saves_without_waiting_for_it(
+        route, request_name, tmp_path, monkeypatch):
+    """Choose… (onboarding's) and Learn from Actual open the system's file dialog, which waits on the window's
+    thread. A log-off or shutdown with it open quits on that thread, and backing up and saving wait for the
+    requests under way (budget_folder.Turns), as does a watcher's round (_folder_round), which the quit waits
+    for. A request holding its turn across the dialog never ended, nor did the quit: Windows said the app was
+    preventing shutdown, and the forced close lost the backup and the save. Those requests take their turn
+    once it's closed (service.CHOOSING_REQUESTS)."""
+    import service
+
+    assert request_name in service.CHOOSING_REQUESTS
+    folder = tmp_path / "Budget folder"
+    main, app, this_computer = start_app(monkeypatch, tmp_path, folder)
+    dialog = app._service.hooks["choose_files"] = FileDialog()
+    add_category(app._db, "Groceries")
+    choosing = threading.Thread(target=app._service.dispatch, args=(request_name,), daemon=True)
+    choosing.start()
+    assert dialog.opened.wait(DIALOG_OPEN)
+
+    app._service.folder._save_after = 0  # changes have stopped: the watcher's round saves
+    watcher = a_watcher_round(main, app, monkeypatch)
+    watcher.join(DIALOG_OPEN)
+    assert not watcher.is_alive() and categories_in(folder / "Budget.inab") == ["Groceries"]
+    add_category(app._db, "Rent")
+    quit_by(route, main, app, this_computer, monkeypatch)
+
+    assert choosing.is_alive() and not dialog.closing.is_set()  # all of it with the dialog still open
+    assert categories_in(folder / "Budget.inab") == ["Groceries", "Rent"]
+    made = names(folder / "Backups")
+    assert len(made) == 1 and categories_in(folder / "Backups" / made[0]) == ["Groceries", "Rent"]
+    assert app._updater.in_folder[0] == ["Groceries", "Rent"]  # the update after both
+    dialog.closing.set()
+    choosing.join(DIALOG_OPEN)
+    assert not choosing.is_alive() and dialog.closed_by_itself is False
+
+
+def test_the_look_as_the_page_quits_is_one_at_a_time_with_the_watchers_and_none_after_a_quits_save(
+        tmp_path, monkeypatch):
+    """One look at the budget folder at a time (_folder_round): the page's as it quits waits for a watcher's
+    round under way, as both work out the question (service._what_each_changed). Once a quit has saved (a
+    log-off while the page was saving what you typed) it doesn't look: it would leave this computer's note in
+    the folder again, after the app had gone. The page then quits."""
+    folder = tmp_path / "Budget folder"
+    main, app, _ = start_app(monkeypatch, tmp_path, folder)
+    add_category(app._db, "Groceries")
+    looked = []
+    looking = threading.Thread(target=lambda: looked.append(main.Api(app).look_before_quit()), daemon=True)
+    with app._folder_round:  # the watcher's round under way
+        looking.start()
+        looking.join(0.5)
+        assert looking.is_alive() and categories_in(folder / "Budget.inab") == []  # it waits its turn
+    looking.join(DIALOG_OPEN)
+    assert looked[0]["state"] == "saved" and categories_in(folder / "Budget.inab") == ["Groceries"]
+
+    add_category(app._db, "Rent")
+    app._back_up()  # a log-off: backed up, saved, this computer's note out of the folder
+    assert categories_in(folder / "Budget.inab") == ["Groceries", "Rent"]
+    assert main.Api(app).look_before_quit() is None  # nothing to ask: the page quits
+    assert not [n for n in names(folder) if n.startswith(".Budget open on")]
 
 
 @WINDOWS

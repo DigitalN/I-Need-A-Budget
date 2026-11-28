@@ -93,7 +93,9 @@ All in `Application Files/`:
   (`_watch_folder`, issue #189: `service.budget_folder_look` every few seconds, outside any
   request, telling the page each new state as a `budget_folder` event; it stops at quit), the
   updater, and `Api`, which exposes `call(name, args)` to the page, and, outside requests,
-  `choose_folder` (the folder dialog) and `look_before_quit` (the save as the page quits). The
+  `choose_folder` (the folder dialog) and `look_before_quit` (the save as the page quits). One
+  look at the budget folder at a time (`_folder_round`): the watcher's round or the page's as it
+  quits, and none once a quit has saved (it would leave this computer's note in the folder). The
   look at launch (`budget_folder_look(at_launch=True)`) comes before anything else. Whatever a
   Mac and a Windows PC do differently it asks `THIS_COMPUTER` (computer.py). `VERSION` here is
   the app's only version number.
@@ -139,6 +141,9 @@ All in `Application Files/`:
   change or an undo: the undo step it made, so a toast's Undo reverses exactly its own; None
   when it made none, and its toast then has no Undo; a read has no `step`) or
   `{"ok": false, "error": "…"}`. Raise `UserError` (`errors.py`) for messages the user should see, in service.py, ledger.py and inbox.py alike; any other exception is logged with its traceback and shown as "Something went wrong (…). Details are in the log." Months and dates from the page are checked on the way in.
+  Every request shares the budget (`turns`, budget_folder.py's `Turns`) but the budget folder's
+  (`FOLDER_REQUESTS`) and the file dialog's (`CHOOSING_REQUESTS`: Choose… and Learn from Actual,
+  which take their turn once the dialog is closed; see Key rules).
   The preview and most tests drive this same class.
 - `db.py`: schema, upgrades, the shared connection behind a lock, **undo** (triggers record
   inverse SQL; `db.write("Label")` makes one undoable step; an update records only the
@@ -552,6 +557,14 @@ All in `Application Files/`:
 - pywebview exposes every public attribute of `Api` to JavaScript; keep internals behind a
   leading underscore. The window's calls run on the main thread (`THIS_COMPUTER.on_main_thread`;
   `AppHelper.callAfter` on a Mac).
+- **Nothing holding the budget waits on the window's thread**: not a request in its turn, nor a
+  look at the budget folder (`_folder_round`). A log-off or shutdown quits on that thread, and backing up
+  and saving wait for both: with a turn held across a file dialog, the app never answered Windows
+  ("This app is preventing shutdown"), and the forced close lost the backup and the save (the review
+  of 1.5.0). A file or folder dialog is opened outside any
+  turn (`Api.choose_folder`, `service.CHOOSING_REQUESTS`); `on_main_thread` only queues; the
+  watcher tells the page outside its round. `scripts/tests/test_backups.py` quits every way with a
+  file dialog open.
 - Every user-facing change should be undoable: wrap it in `db.write("Short label")`.
   Background imports aren't undoable (they're removed from Accounts → Imported files).
   ⌘Z here means Ctrl+Z on Windows too.
