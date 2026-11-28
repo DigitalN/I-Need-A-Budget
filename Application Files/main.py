@@ -39,11 +39,13 @@ if os.environ.get("INAB_DATA_DIR"):  # for development/testing against a throwaw
     LOG_DIR = DATA_DIR / "Logs"
     BACKUP_DIR = DATA_DIR / f"{APP_NAME} Backups"  # never the real Documents
     SUGGESTED_FOLDER = DATA_DIR.with_name(f"{DATA_DIR.name} budget folder")  # beside it, not in it
+    REAL_SYNC_FOLDERS = False  # never this computer's OneDrive or iCloud Drive: INAB_SYNC_FOLDERS' made-up ones
 else:
     DATA_DIR = THIS_COMPUTER.data_dir()
     LOG_DIR = THIS_COMPUTER.log_dir()
     BACKUP_DIR = THIS_COMPUTER.documents_dir() / f"{APP_NAME} Backups"  # iCloud Drive can back it up
-    SUGGESTED_FOLDER = THIS_COMPUTER.documents_dir() / APP_NAME  # the budget folder the window suggests
+    SUGGESTED_FOLDER = THIS_COMPUTER.documents_dir() / APP_NAME  # the budget folder suggested when no sync tool keeps one
+    REAL_SYNC_FOLDERS = True   # the budget folder is suggested in a folder a sync tool keeps (computer.sync_folders)
 LOG_PATH = LOG_DIR / "app.log"
 WATCH_EVERY = 4  # seconds between looks in Downloads, and in the budget folder
 MIN_SIZE = (1000, 660)
@@ -170,6 +172,7 @@ class BudgetApp:
             "check_updates": self._check_updates,
             "install_update": self._restart_into_update,
             "set_github_token": self._set_github_token,
+            "sync_folders": self._sync_folders,
         })
         self._folder_round = threading.Lock()  # one look at the budget folder at a time: the watcher's, or quit's
         self._folder_watching = False          # the watcher looks once the window is there, and stops at quit
@@ -201,6 +204,13 @@ class BudgetApp:
         return {"version": VERSION, "data_dir": str(DATA_DIR), "log_path": str(LOG_PATH),
                 "updates": self._updater.state(), "platform": self._computer.name,
                 "computer": self._computer_name, "suggested_folder": str(SUGGESTED_FOLDER)}
+
+    def _sync_folders(self):
+        """Where the window suggests the budget folder: in the folders this computer's sync tools keep,
+        or with INAB_DATA_DIR set only in made-up ones (budget_folder.made_up_sync_folders)."""
+        import budget_folder
+
+        return self._computer.sync_folders() if REAL_SYNC_FOLDERS else budget_folder.made_up_sync_folders()
 
     def _choose_files(self):
         import webview

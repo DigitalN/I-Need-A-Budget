@@ -24,6 +24,7 @@ import sys
 import time
 from pathlib import Path
 
+import computer
 from computer import APP_NAME, Computer
 
 log = logging.getLogger("inab")
@@ -76,6 +77,29 @@ class Mac(Computer):
 
     def downloads_dir(self):
         return Path.home() / "Downloads"
+
+    def sync_folders(self):
+        """iCloud Drive first (it's the Mac's own), then the folders macOS keeps for the others in
+        ~/Library/CloudStorage (OneDrive, Google Drive's My Drive, Dropbox), Dropbox's from its
+        info.json or ~/Dropbox (from before CloudStorage), and a work or school OneDrive last (never
+        its SharedLibraries folder: that's other people's). With Desktop & Documents in iCloud Drive,
+        iCloud Drive's Documents is ~/Documents, so the budget folder is suggested there."""
+        home = Path.home()
+        storage = home / "Library" / "CloudStorage"
+        try:
+            names = sorted(p.name for p in storage.iterdir())
+        except OSError:
+            names = []
+        onedrives = [(computer.onedrive_name(n), storage / n) for n in names
+                     if n.startswith("OneDrive-") and not n.startswith("OneDrive-SharedLibraries-")]
+        found = [("iCloud Drive", home / "Library" / "Mobile Documents" / "com~apple~CloudDocs")]
+        found += [o for o in onedrives if o[0] == "OneDrive"]
+        found += [("Google Drive", storage / n / "My Drive") for n in names if n.startswith("GoogleDrive-")]
+        found += [("Dropbox", storage / n) for n in names if n == "Dropbox" or n.startswith("Dropbox-")]
+        found += [("Dropbox", p) for p in computer.dropbox_folders(home / ".dropbox" / "info.json")]
+        found.append(("Dropbox", home / "Dropbox"))
+        found += [o for o in onedrives if o[0] != "OneDrive"]
+        return computer.sync_folders_found(found, self.documents_dir())
 
     def machine_id(self):
         """The Mac's IOPlatformUUID: its own, whatever was copied onto it."""

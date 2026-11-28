@@ -255,6 +255,31 @@ def this_computer():
     return name[:-len(".local")] if name.endswith(".local") else name
 
 
+def made_up_sync_folders():
+    """The sync folders the window suggests the budget folder in while trying the app out: with
+    INAB_DATA_DIR set, and in the dev preview, the app never looks for this computer's own
+    (computer.sync_folders), only for the made-up ones INAB_SYNC_FOLDERS names, `tool=folder`
+    separated by os.pathsep ("OneDrive=/tmp/x OneDrive"). None when it isn't set."""
+    found = (part.partition("=") for part in os.environ.get("INAB_SYNC_FOLDERS", "").split(os.pathsep))
+    return computer.sync_folders_found([(tool.strip(), folder.strip()) for tool, _, folder in found
+                                        if tool.strip() and folder.strip()])
+
+
+def places(sync_folders, now_in=None):
+    """The sync folders whose place (computer.SyncFolder: where the window suggests the budget folder)
+    isn't the folder the budget is in now, `now_in` (Settings' Move…)."""
+    return [found for found in sync_folders if now_in is None or not _same(found.place, now_in)]
+
+
+def synced_by(path, sync_folders):
+    """The sync tool that keeps the folder at `path` (one of `sync_folders`, computer.SyncFolder), or
+    None: only this computer has it, as far as the app can tell."""
+    for found in sync_folders:
+        if _inside(path, found.folder) or _inside(path, found.place.parent):
+            return found.tool
+    return None
+
+
 def saved_by(save):
     """Which budget `save` is, for the log: "saved on PC-A at …", or a backup copied into the folder,
     which no computer saved (it keeps no meta `save`)."""

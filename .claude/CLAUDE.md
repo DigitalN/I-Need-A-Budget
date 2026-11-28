@@ -27,8 +27,9 @@ that are local businesses, category names that reveal finances, and real amounts
   (the same, with `Logs\` inside it) and `I Need A Budget Backups` in Documents (the folder
   Windows says is Documents: OneDrive may have moved it). From 1.5.0 the budget also lives in the
   budget folder the person chooses (`Budget.inab`, `Backups/`, `Imported Files/`; suggested:
-  `I Need A Budget` in Documents), which their sync tool may copy to every computer they use:
-  never one inside a checkout.
+  `I Need A Budget` in a folder their sync tool keeps, OneDrive, Google Drive, iCloud Drive or
+  Dropbox, in Documents when the tool keeps Documents; in Documents when there's none), which
+  their sync tool may copy to every computer they use: never one inside a checkout.
 - `.gitignore` excludes bank files and databases. `scripts/hooks/pre-commit` (switched on
   with `git config core.hooksPath scripts/hooks`; First Time Setup does it) refuses
   commits with those files, card-number shapes, or any word in `.git-denylist`, a local,
@@ -68,11 +69,14 @@ logs `Saved the budget to …/Budget.inab`, `Took the budget saved on <computer>
 `The budget saved on … is the same as this computer's` (rule 3), `Kept this computer's budget; …`
 or `Kept the budget saved on …` (an answer to its question; a backup copied in is `the budget copied
 into the folder` in each), `Not saving over the budget saved on …: it arrived since`, `The budget folder … can't be reached` and `… is back`, `Moved the budget
-to …` (1.5.0's first launch, Move…) and `Opened the budget in …` (Open my budget).
+to …` (1.5.0's first launch, Move…) and `Opened the budget in …` (Open my budget). Where it suggests
+the budget folder: `Sync folders on this computer: OneDrive, Dropbox` (or `none`), the tools' names only.
 
 To reproduce without touching the user's data: `INAB_DATA_DIR=<tmp folder>` (logs go to
 `<tmp folder>/Logs/`, backups to `<tmp folder>/I Need A Budget Backups/`, and the budget folder
-it suggests is `<tmp folder> budget folder`, beside it), `INAB_COMPUTER=PC-B` to name the computer
+it suggests is `<tmp folder> budget folder`, beside it; it never looks for this computer's sync folders:
+`INAB_SYNC_FOLDERS="OneDrive=<a folder>"` makes some up, several separated by `os.pathsep`, as the
+preview does), `INAB_COMPUTER=PC-B` to name the computer
 (two copies on one budget folder), and `INAB_TODAY=2026-10-12` to pin "today" (an account added then is added that day: `util.stamp`). To see the interface,
 run the dev preview (`python3 scripts/preview.py`, or the `preview` entry in
 `.claude/launch.json`) and open it in the browser pane: it's the real page driving the
@@ -99,7 +103,11 @@ All in `Application Files/`:
   folders (Windows asks for its Known Folders: a Documents OneDrive moved isn't `~/Documents`);
   its name (`computer_name`, for "saved on …" and its files in the budget folder: a Mac's Computer
   Name from System Settings, never its network name, which changes with the network; Windows'
-  device name); the one-copy lock and what a second launch does; the window's first size, remembered frame,
+  device name); the folders its sync tools keep (`sync_folders`, only looking: iCloud Drive and
+  `~/Library/CloudStorage` on a Mac, OneDrive's environment variables, Google Drive's My Drive,
+  iCloud for Windows' `iCloudDrive` on Windows, Dropbox's `info.json` on both; the pure part,
+  `computer.sync_folders_found`, puts the one keeping Documents first, suggesting Documents, and a
+  work or school OneDrive last); the one-copy lock and what a second launch does; the window's first size, remembered frame,
   Dark mode and theme; whether it can draw the page (`can_draw_the_page`: Windows without WebView2
   says so and stops); `when_asked_to_quit(should_quit, called_off)` (⌘Q, the Dock, logging out;
   `called_off` when Windows doesn't log off after all), `quit`,
@@ -190,7 +198,13 @@ All in `Application Files/`:
   the folder is older than this one" or "This budget changed on two computers" (each side's
   summary, Show every change; Use it / Keep this), also as the app quits (with Quit and choose
   later). An open question closes once it's answered on the other computer. Onboarding's first
-  step is Start a new budget or Open my budget; Settings has the folder, Open and Move…. A take
+  step is Start a new budget or Open my budget. Start a new budget is offered in each folder a sync
+  tool keeps (`budget_folder_places`, from main.py's `sync_folders` hook: "Start a new budget in
+  OneDrive", the first one suggested), or anywhere with Choose…; with none, one line says so (it
+  works on this computer alone). A folder outside them all is said, never asked about, once the
+  budget is there ("…only this computer has it", `look_in_budget_folder`'s `synced_by`). The first
+  launch of 1.5.0's pop-up and Settings' Move… offer the same folders (Move…, all but the one it's
+  in); Settings has the folder, Open and Move…. A take
   toasts "Updated with changes saved on PC-A" and redraws once you're free. The page says "this
   computer", never which system it is. `scripts/tests/test_budget_folder_window.py` and the quit
   tests in `test_backups.py` cover it.

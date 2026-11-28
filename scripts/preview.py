@@ -17,7 +17,10 @@ seconds (the page hears of it by asking /events), and a save at quit. Two previe
 ports, each with its own --data and --computer name, sharing one budget folder, are two
 computers. There's no folder dialog: Choose… answers with the folder named on the first line of
 `<data>/choose-folder.txt`, every time until it's changed (none there: nothing chosen). The
-folder suggested is `<data> budget folder`, beside the data folder, as with INAB_DATA_DIR.
+folder suggested is `<data> budget folder`, beside the data folder, as with INAB_DATA_DIR. Nor does
+it look for this computer's OneDrive or iCloud Drive: the sync folders it suggests the budget
+folder in are made-up ones, `INAB_SYNC_FOLDERS="OneDrive=<a folder>"` (several separated by
+os.pathsep; only folders that are there count), as with INAB_DATA_DIR.
 Quitting (the page's) saves as the app does, then stops the preview: start it again to reopen.
 
 This is a development tool only: it isn't bundled, and the app itself never opens a
@@ -108,6 +111,7 @@ def main():
                              "platform": args.platform, "computer": name,
                              "suggested_folder": str(data.with_name(f"{data.name} budget folder"))},
         "open_license": lambda: subprocess.run(["open", "-t", str(ROOT / "LICENSE")], check=True) and True,
+        "sync_folders": budget_folder.made_up_sync_folders,  # never this computer's own
     })
     service.budget_folder_look(at_launch=True)  # as main.py does, before anything else
     service.read_imported_files()  # as the app does at launch, after an upgrade (issue #148)

@@ -588,7 +588,7 @@ window.addEventListener('unhandledrejection', e => {
   try { window.pywebview.api.log_error(String(e.reason && e.reason.stack || e.reason)); } catch (_) {}
 });
 
-// `actions` for more than one button; `stay` keeps it up until one is clicked.
+// `actions` for more than one button; `stay` keeps it up until one is clicked; `long` for one that takes reading.
 let toastTimer, errorsShown = 0, lastError = '';
 function toast(msg, opts = {}) {
   const el = $('#toast');
@@ -612,7 +612,7 @@ function toast(msg, opts = {}) {
   el.classList.toggle('error', !!opts.error);
   el.classList.add('show');
   clearTimeout(toastTimer);
-  if (!opts.stay) toastTimer = setTimeout(() => el.classList.remove('show'), buttons.length ? 7000 : (opts.error ? 6000 : 3200));
+  if (!opts.stay) toastTimer = setTimeout(() => el.classList.remove('show'), buttons.length || opts.long ? 7000 : (opts.error ? 6000 : 3200));
 }
 // A step's toast offers Undo: it undoes the step the toast is about (the step as the toast showed),
 // without asking, since the message next to it says what it undoes.
@@ -1596,6 +1596,7 @@ const NEED_A_CATEGORY = 'Add at least one category to continue.';
 const hasOwnCategory = () => state.categories.some(g => g.role === 'normal' && g.categories.some(c => !c.hidden));
 const sameName = (a, b) => a.replace(/\s+/g, ' ').trim().toLowerCase() === b.replace(/\s+/g, ' ').trim().toLowerCase();
 const andList = xs => xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0];
+const orList = xs => xs.length > 1 ? `${xs.slice(0, -1).join(', ')} or ${xs[xs.length - 1]}` : xs[0];
 
 // What a category's ✕ (onboarding's list) or Delete… (its pop-over) asks: one never used
 // is deleted, a used one says what it's used by and can only be hidden. {text, yes,
@@ -3294,11 +3295,15 @@ async function renderOnboarding() {
     <div class="steps">${steps.map((s, i) => `<div class="${i <= ob.step ? 'done' : ''}" title="${s}"></div>`).join('')}</div>`;
   let body = '';
   if (ob.step === -1) {
+    const places = ob.places || (ob.places = await call('budget_folder_places'));
     body = `<h3>Where your budget lives</h3>
-      <p class="muted">Your budget is kept in a folder you choose, whole, with its backups and imported files. If OneDrive, iCloud Drive or Dropbox syncs that folder, your other computers can open the budget too.</p>
+      <p class="muted">Your budget is kept in a folder you choose, whole, with its backups and imported files. ${esc(syncLine(places))}</p>
       <div class="card">
-        <div class="settings-row"><div class="what"><b>Start a new budget</b><span class="mono path">${esc(state.boot.app.suggested_folder)}</span></div>
-          <button class="btn" data-ob="folder-choose">Choose…</button><button class="btn primary" data-ob="folder-new">Start here</button></div>
+        ${places.length ? `${placeRows(places, p => `Start a new budget in ${p.tool}`, 'Start here', i => `data-ob="folder-new" data-place="${i}"`)}
+        <div class="settings-row"><div class="what"><b>Start a new budget somewhere else</b><span>Any other folder</span></div>
+          <button class="btn" data-ob="folder-choose">Choose…</button></div>`
+        : `<div class="settings-row"><div class="what"><b>Start a new budget</b><span class="mono path">${esc(state.boot.app.suggested_folder)}</span></div>
+          <button class="btn" data-ob="folder-choose">Choose…</button><button class="btn primary" data-ob="folder-new">Start here</button></div>`}
         <div class="settings-row"><div class="what"><b>Open my budget</b><span>Already using it on another computer? Choose the folder your budget is in.</span></div>
           <button class="btn" data-ob="folder-open">Choose…</button></div>
       </div>`;
@@ -3365,12 +3370,13 @@ async function renderOnboarding() {
 async function onboardingAction(btn) {
   const a = btn.dataset.ob;
   if (a === 'folder-new' || a === 'folder-choose') {
-    const suggested = state.boot.app.suggested_folder;
+    const place = (ob.places || [])[Number(btn.dataset.place || 0)];
+    const suggested = place ? place.folder : state.boot.app.suggested_folder;
     const path = a === 'folder-new' ? suggested : await pickFolder(suggested);
     const done = path && await placeBudget(path);
     if (done !== 'moved') return;  // nothing chosen, or the budget there was opened (openBudget drew what's next)
   } else if (a === 'folder-open') {
-    const path = await pickFolder(state.boot.app.suggested_folder);
+    const path = await pickFolder(((ob.places || [])[0] || {}).folder || state.boot.app.suggested_folder);
     if (!path) return;
     const look = await call('look_in_budget_folder', [path]);
     if (look.budget) return openBudget(path);
@@ -3601,16 +3607,47 @@ const closePopUp = async () => { const d = $('#dlg'); if (d.open) { d.close(); a
 // choose. Until it has one it's kept and backed up as before, and it asks again at the next launch. Also the strip's
 // and Settings' Choose a folder….
 async function askForFolder() {
-  const suggested = state.boot.app.suggested_folder;
+  const places = await call('budget_folder_places');
+  const suggested = places.length ? places[0].folder : state.boot.app.suggested_folder;
   while (state.folder && state.folder.state === 'none') {
     const v = await dialog({ title: 'Your budget now lives in a folder you choose',
-      body: `<p>It's saved there whole, with its backups and imported files. If OneDrive, iCloud Drive or Dropbox syncs the folder, your other computers can open the budget too.</p>
-        <div class="field"><label>Suggested</label><div class="mono path">${esc(suggested)}</div></div>`,
-      actions: [{ label: 'Choose…', value: 'choose', left: true }, { label: 'Use this folder', value: 'use', primary: true }] });
+      body: `<p>It's saved there whole, with its backups and imported files. ${esc(syncLine(places))}</p>
+        ${places.length ? placeRows(places, p => `In ${p.tool}`, 'Use this folder', i => `data-dlg-value="${i}"`)
+          : `<div class="field"><label>Suggested</label><div class="mono path">${esc(suggested)}</div></div>`}`,
+      actions: [{ label: 'Choose…', value: 'choose', left: true }, ...places.length ? [] : [{ label: 'Use this folder', value: 'use', primary: true }]] });
     if (!v) return;
-    const path = v === 'use' ? suggested : await pickFolder(suggested);
+    const path = v === 'choose' ? await pickFolder(suggested) : v === 'use' ? suggested : places[Number(v)].folder;
     if (path) await placeBudget(path);
   }
+}
+
+// Settings' Move…: into one of the other folders a sync tool keeps, or any folder (Choose…).
+async function moveBudget() {
+  const now = (state.folder || {}).folder;
+  const places = await call('budget_folder_places');
+  let path = null;
+  if (places.length) {
+    const v = await dialog({ title: 'Move your budget',
+      body: `<p>It goes with its backups and imported files. ${esc(syncLine(places))}</p>
+        ${placeRows(places, p => `To ${p.tool}`, 'Move here', i => `data-dlg-value="${i}"`)}`,
+      actions: [{ label: 'Choose…', value: 'choose', left: true }] });
+    if (!v) return;
+    path = v === 'choose' ? await pickFolder(now) : places[Number(v)].folder;
+  } else path = await pickFolder(now);
+  if (path) await placeBudget(path);
+}
+
+// Where a new budget folder can go (service.budget_folder_places): a row for each folder a sync tool keeps,
+// with its tool and path, the first one's button the primary one.
+const placeRows = (places, title, button, attrs) => places.map((p, i) => `<div class="settings-row">
+    <div class="what"><b>${esc(title(p))}</b><span class="mono path">${esc(p.folder)}</span></div>
+    <button type="button" class="btn${i ? '' : ' primary'}" ${attrs(i)}>${esc(button)}</button></div>`).join('');
+
+// The sync tools that would take the budget to your other computers: the ones on this computer, or that there are none.
+function syncLine(places) {
+  if (!places.length) return 'The app didn\'t find OneDrive, Google Drive, iCloud Drive or Dropbox on this computer. The budget works here on its own; install one of them and your other computers can open it too.';
+  const tools = [...new Set(places.map(p => p.tool.split(' - ')[0]))];
+  return `In a folder ${orList(tools)} syncs, your other computers can open it too.`;
 }
 
 // This computer's budget into the folder at `path`: the first time, onboarding's Start a new budget, Settings' Move….
@@ -3618,8 +3655,9 @@ async function askForFolder() {
 // reached, it's left only if it's gone for good. Returns 'moved', 'opened' or null (nothing done; an error says why).
 async function placeBudget(path) {
   try {
+    let look;
     for (;;) {
-      const look = await call('look_in_budget_folder', [path]);
+      look = await call('look_in_budget_folder', [path]);
       if (!look.budget) break;
       const v = await dialog({ title: 'A budget is already there',
         body: `<p>${esc(hasBudgetText(look.budget))}</p><p class="mono small muted path">${esc(path)}</p>`,
@@ -3635,7 +3673,10 @@ async function placeBudget(path) {
     }
     toast('Moving your budget…', { stay: true });
     folderChanged(await call('move_budget_folder', { path, old_folder_gone: gone }));
-    toast(`Your budget is in ${state.folder.folder || path}`);
+    const where = state.folder.folder || path;
+    // Not in a folder a sync tool keeps: said, never asked (only this computer will have it)
+    if (look.synced_by) toast(`Your budget is in ${where}`);
+    else toast(`Your budget is in ${where}. That folder isn't in OneDrive, Google Drive, iCloud Drive or Dropbox: only this computer has it.`, { long: true });
     return 'moved';
   } catch (e) {
     if (!(e instanceof UserFacingError)) throw e;
@@ -3677,7 +3718,7 @@ async function folderAction(btn) {
   const act = btn.dataset.act;
   if (act === 'folder-place') await askForFolder();
   else if (act === 'folder-find') await findBudget();
-  else if (act === 'folder-move') { const path = await pickFolder((state.folder || {}).folder); if (path) await placeBudget(path); }
+  else if (act === 'folder-move') await moveBudget();
   else if (act === 'folder-save-again') {
     const st = await call('save_budget_again');
     folderChanged(st);

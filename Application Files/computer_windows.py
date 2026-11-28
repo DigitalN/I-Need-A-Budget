@@ -30,12 +30,14 @@ anywhere.
 
 import contextlib
 import logging
+import ntpath
 import os
 import platform
 import sys
 import uuid
 from pathlib import Path
 
+import computer
 from computer import APP_NAME, Computer
 
 log = logging.getLogger("inab")
@@ -79,6 +81,40 @@ def known_folder(folder_id):
         return Path(ctypes.wstring_at(path.value))
     finally:
         ole32.CoTaskMemFree(path)
+
+
+# ── sync folders (pure: tested anywhere) ──
+
+DRIVE_REMOTE, DRIVE_FIXED = 4, 3  # GetDriveType's answers for a network drive and a disk of this PC's own
+
+
+def onedrives(environ):
+    """[(tool, folder)] for the folders OneDrive's environment variables name (OneDriveConsumer,
+    OneDrive, OneDriveCommercial), each once: the person's own first, then a work or school one
+    ("OneDrive - Contoso", the name OneDrive gives its folder)."""
+    folders = []
+    for variable in ("OneDriveConsumer", "OneDrive", "OneDriveCommercial"):
+        folder = (environ.get(variable) or "").strip()
+        if folder and _folder_key(folder) not in {_folder_key(f) for f in folders}:
+            folders.append(folder)
+    named = [(computer.onedrive_name(ntpath.basename(f.rstrip("\\/"))), f) for f in folders]
+    return sorted(named, key=lambda n: n[0] != "OneDrive")
+
+
+def _folder_key(folder):
+    return ntpath.normcase(ntpath.normpath(folder))  # one folder however it's written: case, a backslash at the end
+
+
+def drive_letters(mask):
+    """The drive letters in GetLogicalDrives' bit mask (bit 0 is A:)."""
+    return [chr(ord("A") + i) for i in range(26) if mask >> i & 1]
+
+
+def my_drive_letters(drives):
+    """Of [(letter, GetDriveType's answer)], the drives Google Drive's My Drive may be on: this PC's
+    own disks (Drive for desktop's drive is one) and G:, its usual letter, even as a network drive.
+    Never another network, removable or CD drive: looking on one could wait, or ask for a disc."""
+    return [d for d, kind in drives if kind == DRIVE_FIXED or (d == "G" and kind == DRIVE_REMOTE)]
 
 
 # ── the window's size and place (pure: tested anywhere) ──
@@ -144,6 +180,15 @@ def first_size(minimum, share, area, dpi):
 
 
 # ── Windows' own calls ──
+
+def _drives():
+    """[(letter, its kind)] for this PC's drives, as GetLogicalDrives and GetDriveType say."""
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
+    return [(d, kernel32.GetDriveTypeW(f"{d}:\\")) for d in drive_letters(kernel32.GetLogicalDrives())]
+
 
 def _create_mutex(name):
     """A named mutex, held until this process ends. The tests' guard (conftest.py) refuses
@@ -326,6 +371,32 @@ class Windows(Computer):
 
     def downloads_dir(self):
         return known_folder(DOWNLOADS)
+
+    def sync_folders(self):
+        """OneDrive first (it's Windows' own: the folders its environment variables name), then Google
+        Drive (My Drive on Drive for desktop's drive, or mirrored into the home folder), iCloud Drive
+        (iCloud for Windows), Dropbox (its info.json, or ~/Dropbox), and a work or school OneDrive
+        last. Documents moved into a OneDrive suggests the budget folder in Documents."""
+        home = Path(os.environ.get("USERPROFILE") or Path.home())
+        onedrive = onedrives(os.environ)
+        try:
+            drives = my_drive_letters(_drives())
+        except (OSError, AttributeError):
+            drives = []
+        found = [o for o in onedrive if o[0] == "OneDrive"]
+        found += [("Google Drive", Path(f"{d}:\\") / "My Drive") for d in drives]
+        found.append(("Google Drive", home / "My Drive"))
+        found.append(("iCloud Drive", home / "iCloudDrive"))
+        for base in (os.environ.get("APPDATA"), os.environ.get("LOCALAPPDATA")):
+            if base:
+                found += [("Dropbox", p) for p in computer.dropbox_folders(Path(base) / "Dropbox" / "info.json")]
+        found.append(("Dropbox", home / "Dropbox"))
+        found += [o for o in onedrive if o[0] != "OneDrive"]
+        try:
+            documents = self.documents_dir()
+        except OSError:
+            documents = None
+        return computer.sync_folders_found(found, documents)
 
     def machine_id(self):
         """Windows' MachineGuid, made when Windows was installed on this PC."""

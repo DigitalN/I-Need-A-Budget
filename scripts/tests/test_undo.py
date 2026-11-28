@@ -426,7 +426,7 @@ lastStep = null; out.nothing = labels({ action: undoAction });
 out.others = labels({ actions: [{ label: 'Go back' }, { label: 'Quit anyway' }] });
 """))
     assert (got["made"], got["nothing"], got["others"]) == (["Undo"], [], ["Go back", "Quit anyway"])
-    assert "const buttons = toastButtons(opts);" in PAGE and "buttons.length ? 7000" in PAGE
+    assert "const buttons = toastButtons(opts);" in PAGE and "buttons.length || opts.long ? 7000" in PAGE
 
 
 def test_the_pop_overs_and_onboardings_list_can_be_drawn_again():

@@ -89,13 +89,14 @@ behind it.
 ## One budget, on any of your computers
 
 Your budget lives in a folder you choose, with its backups and the bank files it imported. The
-setup suggests **I Need A Budget** in Documents. A copy updating from an earlier version asks where,
-before anything else, and moves its budget there. Settings → Budget folder shows where it is, with
-**Open** and **Move…**.
+setup suggests **I Need A Budget** in a folder OneDrive, Google Drive, iCloud Drive or Dropbox keeps
+on that computer, and offers each of them it finds (or **Choose…** any folder). A copy updating
+from an earlier version asks where, before anything else, and moves its budget there. Settings →
+Budget folder shows where it is, with **Open** and **Move…**.
 
-To use it on another computer too, Mac or Windows, keep the folder where OneDrive, iCloud Drive or
-Dropbox syncs it (or on a drive you take along). Install the app on the other computer and choose
-**Open my budget** in its setup. Your sync tool carries the budget: the app never goes online for it.
+To use it on another computer too, Mac or Windows, keep the folder where OneDrive, Google Drive,
+iCloud Drive or Dropbox syncs it (or on a drive you take along). Install the app on the other
+computer and choose **Open my budget** in its setup. Your sync tool carries the budget: the app never goes online for it.
 
 Use one computer at a time. The app saves the budget into the folder a few seconds after you stop
 making changes, and when you quit; the other computer takes it from there. If the budget is still
