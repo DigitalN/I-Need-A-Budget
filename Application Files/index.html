@@ -793,6 +793,8 @@ function pickCategory(anchor, { income = true, title = '' } = {}) {
         html += `<div class="g">${esc(g.name)}</div>`;
         for (const c of cats) { html += `<div class="o" data-id="${c.id}">${esc(c.name)}</div>`; options.push(c.id); }
       }
+      // With none of yours (Income and Interest & Fees are the app's), it says where they're made.
+      if (!q && !hasOwnCategory()) html += '<div class="o faint">Add your categories on the Budget page.</div>';
       list.innerHTML = html || '<div class="o faint">No category matches</div>';
       active = Math.min(active, Math.max(0, options.length - 1));
       mark();
@@ -991,6 +993,12 @@ async function renderBudget() {
     }
     bodies.push(`<tbody class="grp" data-group="${g.id}" data-role="${g.role}">${rows.join('')}</tbody>`);
   }
+  // No group of yours (all deleted, or a budget set up with none): + is only on a row, so
+  // this is how the first one is made, above Debt Payments if there is one.
+  if (!view.groups.some(g => g.role === 'normal')) {
+    bodies.unshift(`<tbody class="no-groups"><tr><td colspan="5"><div class="empty"><b>No categories yet</b>Start with a group, like Bills or Everyday.
+      <div style="margin-top:12px"><button class="btn primary" data-act="first-group">Add a group</button></div></div></td></tr></tbody>`);
+  }
 
   // Redrawing (after every save) keeps your place: how far down you are, and the Assigned
   // box you'd moved to, with anything already typed in it.
@@ -1067,20 +1075,26 @@ const takenGroup = (name, except) => {
 };
 
 // + on a group: a new group above it, named in place, starting with a "New Spending
-// Category" whose name you're then typing (add_group).
+// Category" whose name you're then typing (add_group). Without `gid`, the empty state's
+// Add a group: in its place, above the first group there is (Debt Payments) or last.
 function newGroupAbove(gid) {
   const open = $('#main .inline-name');
   if (open) return open.focus();
+  const empty = gid ? null : $('.btable .no-groups');
+  const anchor = empty || $(`.btable .grp[data-group="${gid}"]`);
+  if (!anchor) return;
+  const before = gid || Number(($('.btable .grp') || { dataset: {} }).dataset.group) || null;
   const tb = document.createElement('tbody');
   tb.className = 'new-grp';
   tb.innerHTML = '<tr class="group"><td colspan="5"><input class="inline-name" placeholder="Group name" aria-label="Group name"></td></tr>';
-  $(`.btable .grp[data-group="${gid}"]`).before(tb);
+  anchor.before(tb);
+  if (empty) empty.hidden = true;
   nameInPlace(tb.querySelector('input'), {
-    cancel: () => tb.remove(),
+    cancel: () => { tb.remove(); if (empty) empty.hidden = false; },
     save: async name => {
       if (takenGroup(name)) return false;
       let id;
-      try { id = await call('add_group', [name, gid, true]); } catch (_) { return false; }
+      try { id = await call('add_group', [name, before, true]); } catch (_) { return false; }
       await loadCategories();
       await renderBudget();
       const first = (state.categories.find(g => g.id === id) || { categories: [] }).categories[0];
@@ -1576,6 +1590,10 @@ function categoryEditorHtml(groups) {
 }
 const allCategories = () => state.categories.flatMap(g => g.categories.map(c => ({ ...c, group: g })));
 const editorCat = id => allCategories().find(c => c.id === id) || null;
+// A category of yours to budget with: one shown, in a group of yours. Setting up can't finish
+// without one (service.finish_onboarding, with the same words): the Budget page's + is on a row.
+const NEED_A_CATEGORY = 'Add at least one category to continue.';
+const hasOwnCategory = () => state.categories.some(g => g.role === 'normal' && g.categories.some(c => !c.hidden));
 const sameName = (a, b) => a.replace(/\s+/g, ' ').trim().toLowerCase() === b.replace(/\s+/g, ' ').trim().toLowerCase();
 const andList = xs => xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0];
 
@@ -1598,8 +1616,8 @@ async function deleteQuestion(cat) {
 
 // `host` is made for this list each time it's drawn, so its handlers go with it (bound to
 // the shared pop-up the editor once was in, they piled up, one more set per opening, and
-// a Return then added a category once per set).
-function bindCategoryEditor(host) {
+// a Return then added a category once per set). `redrawn()`, if given, runs after each redraw.
+function bindCategoryEditor(host, redrawn) {
   const FOCUSABLE = ['data-rename-group', 'data-rename-cat', 'data-add-cat', 'data-add-group'];
   // Redrawn after every change, keeping the box you're in (Tab after a rename moved you on), and
   // after an undo (redrawAfterUndo) what you'd typed in it too.
@@ -1610,6 +1628,7 @@ function bindCategoryEditor(host) {
     const value = attr && a.getAttribute(attr);
     const typed = keepTyped && attr && a.value !== a.defaultValue ? { text: a.value, start: a.selectionStart, end: a.selectionEnd } : null;
     host.innerHTML = categoryEditorHtml(state.categories);
+    if (redrawn) redrawn();
     const again = attr && host.querySelector(value ? `[${attr}="${value}"]` : `[${attr}]`);
     if (!again) return;
     again.focus();
@@ -3300,11 +3319,13 @@ async function renderOnboarding() {
         <button class="btn primary" data-ob="import">${files.some(f => !f.already_imported && !f.refused) ? 'Import and continue' : 'Continue'}</button></div>`;
   } else if (ob.step === 1) {
     await loadCategories();
-    const normal = state.categories.filter(g => g.role === 'normal');
+    // The starter set is offered while no group is yours (use_starter_categories), and Continue's
+    // "Add at least one category" shows until there's one: both follow the list as it changes.
     body = `<h3>2. Your categories</h3>
       <p class="muted">These are your categories. Rename, add or remove anything; you can change them any time.</p>
-      ${normal.length ? '' : `<div class="notice info" style="margin-bottom:12px">No categories yet. <span class="spacer"></span><button class="btn small" data-ob="starter">Use a starter set</button></div>`}
+      <div class="notice info" id="ob-starter" style="margin-bottom:12px">No categories yet. <span class="spacer"></span><button class="btn small" data-ob="starter">Use a starter set</button></div>
       <div class="card" id="ob-cats">${categoryEditorHtml(state.categories)}</div>
+      <p class="small neg" id="ob-need" style="margin:8px 0 0">${esc(NEED_A_CATEGORY)}</p>
       <div class="row" style="margin-top:16px"><button class="btn" data-ob="back">Back</button><span class="spacer"></span><button class="btn primary" data-ob="next">Continue</button></div>`;
   } else if (ob.step === 2) {
     await loadAccounts();
@@ -3332,7 +3353,13 @@ async function renderOnboarding() {
   }
   root.innerHTML = `<div class="inner">${head}${body}</div>`;
   if (ob.step === 1) {
-    bindCategoryEditor($('#ob-cats'));
+    const follow = () => {
+      if (hasOwnCategory()) ob.needCategory = false;
+      $('#ob-starter').hidden = state.categories.some(g => g.role === 'normal');
+      $('#ob-need').hidden = !ob.needCategory;
+    };
+    follow();
+    bindCategoryEditor($('#ob-cats'), follow);
   }
 }
 async function onboardingAction(btn) {
@@ -3369,8 +3396,11 @@ async function onboardingAction(btn) {
     }
     ob.step = 1; ob.files = null;
   } else if (a === 'starter') { await call('use_starter_categories'); }
-  else if (a === 'back') ob.step = Math.max(0, ob.step - 1);
-  else if (a === 'next') ob.step += 1;
+  else if (a === 'back') { ob.step = Math.max(0, ob.step - 1); ob.needCategory = false; }
+  else if (a === 'next') {
+    ob.needCategory = ob.step === 1 && !hasOwnCategory();
+    if (!ob.needCategory) ob.step += 1;
+  }
   else if (a === 'save-balances') {
     for (const el of $$('[data-ob-balance]')) {
       const cents = parseMoney(el.value);
@@ -3928,6 +3958,7 @@ document.addEventListener('click', async e => {
         toast(`The budget now starts in ${monthLong(state.month)}`, { action: undoAction });
       }
     } else if (act === 'toggle-hidden') { state.showHidden = !state.showHidden; await renderBudget(); }
+    else if (act === 'first-group') newGroupAbove(null);
     else if (act === 'tx-more') { state.txLimit += 1000; await renderTransactions(); }
     else if (act === 'tx-cat') {
       const cid = await pickCategory(btn);

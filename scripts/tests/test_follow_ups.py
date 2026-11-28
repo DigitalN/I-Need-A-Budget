@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 import figures
-from helpers import call, write
+from helpers import call, finish_setup, write
 from test_account_matching import ofx
 
 APP = Path(__file__).resolve().parents[2] / "Application Files"
@@ -49,7 +49,7 @@ def test_a_splits_amount_in_one_category_is_figures_job():
 
 def test_what_a_list_of_transactions_adds_up_to_is_figures_job(app):
     wallet = call(app, "add_account", "Wallet", "cash", 10000, "2026-09-30")
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     ids = [call(app, "add_transaction", wallet, f"2026-10-0{n}", "Sample Shop", -1000 * n)["id"] for n in (1, 2, 3)]
     with app.db.read() as c:
         assert figures.transactions_total(c, ids) == -6000

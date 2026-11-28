@@ -56,6 +56,16 @@ def categories(service, groups):
     return {c["name"]: c["id"] for g in call(service, "categories") for c in g["categories"]}
 
 
+def finish_setup(service, start_month):
+    """Onboarding's Start budgeting. It needs a category of yours (service.finish_onboarding), so
+    a test that made none gets one first, the way onboarding's list makes a group: "Spending",
+    with its "New Spending Category"."""
+    if not any(g["role"] == "normal" and any(not c["hidden"] for c in g["categories"])
+               for g in call(service, "categories")):
+        call(service, "add_group", "Spending", None, True)
+    return call(service, "finish_onboarding", start_month)
+
+
 def txns(service, **filters):
     return call(service, "transactions", filters)["items"]
 

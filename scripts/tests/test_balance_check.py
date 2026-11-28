@@ -14,7 +14,7 @@ import pytest
 
 import db
 import ledger
-from helpers import bank_csv, call, card_number, categories, write
+from helpers import bank_csv, call, card_number, categories, finish_setup, write
 from test_card_signs import card_ofx, covers
 
 PAGE = (Path(__file__).resolve().parents[2] / "Application Files" / "index.html").read_text(encoding="utf-8")
@@ -50,7 +50,7 @@ OCTOBER = [("20261003", "-100.00", "SAMPLE HARDWARE CALGARY AB", "A4")]
 
 def _first_file(app):
     _import(app, "chequing-1.ofx", ofx(SEPTEMBER, "3000.00", "20260915"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
 
 
 def _second_file(app):
@@ -353,7 +353,7 @@ def test_onboardings_balances_step_keeps_the_files_balance_checked(app):
     account = call(app, "accounts")[0]
     call(app, "set_balance", account_id=account["id"], cents=account["balance"], in_favour=False)  # Continue
     assert call(app, "undo_step") is None  # nothing changed, so there's nothing to undo
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "chequing-2.ofx", ofx(GAP, "2600.00", "20261020"))
     assert [a["amount"] for a in _adjustments(app)] == [-30000] and _start(app) == 105000
 
@@ -398,7 +398,7 @@ def test_unticking_in_your_favour_on_a_cards_file_balance_is_remembered(app):
     written, in your favour, and replaced your balance without a word."""
     card = _card_read_as_in_your_favour(app)
     call(app, "set_balance", account_id=card["id"], cents=12050, in_favour=False, date=card["balance_date"])
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     # The bank says $160.50 while the app has you owing $150.50: a $10.00 charge is in no file.
     _import(app, "card-2.ofx", card_ofx(CARD_OCTOBER, "160.50", "20261010"))
     assert call(app, "accounts")[0]["balance"] == -16050  # what you owe, not $160.50 in your favour
@@ -407,7 +407,7 @@ def test_unticking_in_your_favour_on_a_cards_file_balance_is_remembered(app):
 def test_a_cards_box_left_as_it_is_remembers_nothing(app):
     card = _card_read_as_in_your_favour(app)
     call(app, "set_balance", account_id=card["id"], cents=12050, in_favour=True, date=card["balance_date"])  # Continue
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "card-2.ofx", card_ofx(CARD_OCTOBER, "160.50", "20261010"))
     assert call(app, "accounts")[0]["balance"] == 16050  # as the file writes it: nothing was said about its sign
 
@@ -482,7 +482,7 @@ def test_continue_on_3_balances_leaves_a_files_balance_and_its_check(app):
     for args in got["calls"]:
         call(app, "set_balance", **args)
     assert call(app, "undo_step") is None
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "chequing-2.ofx", ofx(GAP, "2600.00", "20261020"))
     assert [a["amount"] for a in _adjustments(app)] == [-30000] and _start(app) == 105000
 
@@ -500,7 +500,7 @@ def test_a_box_changed_on_3_balances_is_the_balance_on_its_rows_day(app):
     accounts = {a["id"]: a for a in call(app, "accounts")}
     chequing = accounts[ids[False]]
     assert (chequing["anchor_source"], chequing["anchor_date"], chequing["balance"]) == ("typed", "2026-09-15", 295000)
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "card-2.ofx", card_ofx(CARD_OCTOBER, "160.50", "20261010"))
     assert {a["id"]: a for a in call(app, "accounts")}[ids[True]]["balance"] == -16050
 
@@ -544,7 +544,7 @@ def test_changing_only_the_amount_of_a_cards_box_that_shows_owing_remembers_noth
     assert (card["balance"], card["balance_date"]) == (-950, "2026-10-02")
     got = _continue(app, [card], f"box({card['id']}).value = '10.00';")
     assert "Amount owing on Oct 2, 2026, from your file" in got["html"]
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     # A $20.00 payment; the bank's next file says $5.00 while the app has $10.00 in your favour (a $5.00 gap): neither
     # sign agrees, so it's read as the file writes it, as the first file was.
     _import(app, "card-2.ofx", card_ofx([("20261005", "20.00", "PAYMENT - THANK YOU", "P1")], "5.00", "20261010"))
@@ -556,7 +556,7 @@ def test_unticking_in_your_favour_with_another_amount_is_remembered_too(app):
     owing."""
     card = _card_read_as_in_your_favour(app)
     _continue(app, [card], f"box({card['id']}).value = '125.00'; favour({card['id']}).checked = false;")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     # The bank says $160.50 while the app has you owing $155.00: $5.50 is in no file.
     _import(app, "card-2.ofx", card_ofx(CARD_OCTOBER, "160.50", "20261010"))
     assert call(app, "accounts")[0]["balance"] == -16050  # what you owe, not $160.50 in your favour
@@ -569,7 +569,7 @@ def test_unticking_a_box_a_payment_put_in_your_favour_remembers_nothing(app):
     [card] = call(app, "accounts")
     assert (card["balance"], card["balance_date"]) == (2000, "2026-10-02")
     _continue(app, [card], f"favour({card['id']}).checked = false;")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     # A $100.00 payment: the bank says $75.00 while the app has $80.00 in your favour ($5.00 is in no file).
     _import(app, "card-2.ofx", card_ofx([("20261005", "100.00", "PAYMENT - THANK YOU", "P1")], "75.00", "20261010"))
     assert call(app, "accounts")[0]["balance"] == 7500  # as the file writes it, not owing $75.00
@@ -586,7 +586,7 @@ def test_ticking_in_your_favour_back_on_a_files_row_is_remembered(app):
     assert (card["balance"], card["anchor_source"]) == (-10000, "file")
     got = _continue(app, [card], f"favour({card['id']}).checked = true;")  # visit 2
     assert "Amount owing on Oct 10, 2026, from your file" in got["html"]
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     # A $30.00 charge and a $10.00 one that's in no file: the bank says $60.00 while the app has $70.00 in your favour.
     _import(app, "card-3.ofx", card_ofx([("20261015", "-30.00", "SAMPLE CAFE", "O3")], "60.00", "20261020"))
     assert call(app, "accounts")[0]["balance"] == 6000  # not owing $60.00
@@ -632,7 +632,7 @@ def test_in_your_favour_changed_on_a_row_you_typed_remembers_nothing(app):
     got = _continue(app, [card], f"box({card['id']}).value = '20.00'; favour({card['id']}).checked = true;")  # visit 2
     assert "Amount owing (the balance on the card) · transactions up to Sep 12, 2026" in got["html"]
     assert got["calls"] == [{"account_id": card["id"], "cents": 2000, "in_favour": True}]
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     # A $100.00 charge and a $5.00 one that's in no file: the bank says $85.00 while the app has you owing $80.00.
     _import(app, "card-2.ofx", card_ofx([("20261014", "-100.00", "SAMPLE HARDWARE", "O4")], "85.00", "20261020"))
     assert call(app, "accounts")[0]["balance"] == -8500  # still read as what you owe
@@ -663,7 +663,7 @@ def test_an_older_file_after_a_starting_file_without_rows(app):
     """A quiet month's file (a balance, no transactions) can be the one the check starts from: without rows or a
     first day of its own it covers from its balance's date, and an older file after it adds nothing."""
     _import(app, "chequing-quiet.ofx", ofx([], "1050.00", "20260831"))
-    call(app, "finish_onboarding", "2026-08")
+    finish_setup(app, "2026-08")
     _import(app, "chequing-aug.ofx", ofx(AUGUST, "1050.00", "20260820"))
     assert _adjustments(app) == []
     assert call(app, "month", "2026-08")["summary"]["carried_rta"] == 25000
@@ -679,7 +679,7 @@ def test_a_card_charge_dated_before_the_starting_files_first_day_that_posted_aft
     Oct 4. The Oct 3 balance doesn't have it, so it counts. By the starting file's first row (Sep 30) it wouldn't,
     and −$15.00 would wait for good."""
     _import(app, "card-1.ofx", card_ofx(CARD_START, "-50.00", "20261003", start="20261001"))
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     later = CARD_START + [("20260929", "-15.00", "SAMPLE PARKING", "K3"), ("20261010", "-40.00", "SAMPLE GROCER", "K4")]
     _import(app, "card-2.ofx", card_ofx(later, "-105.00", "20261012", start="20261001"))
     assert _adjustments(app) == []
@@ -695,7 +695,7 @@ def test_a_long_card_file_reaching_back_doesnt_count_what_the_starting_balance_h
     file's first row (the Sep 30 taxi), but it posted Sep 30, so the Oct 3 balance had it. Only its Oct 15 charge is
     new."""
     _import(app, "card-oct.ofx", card_ofx(CARD_START, "-250.00", "20261003", start="20261001"))
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     long = CARD_SEPTEMBER_POSTED + CARD_START + [("20261015", "-10.00", "SAMPLE NEWS", "S3")]
     _import(app, "card-90.ofx", card_ofx(long, "-260.00", "20261020", start="20260715"))
     assert _adjustments(app) == []
@@ -704,7 +704,7 @@ def test_a_long_card_file_reaching_back_doesnt_count_what_the_starting_balance_h
 
 def test_the_cards_previous_months_file_adds_nothing(app):
     _import(app, "card-oct.ofx", card_ofx(CARD_START, "-250.00", "20261003", start="20261001"))
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     _import(app, "card-sep.ofx", card_ofx(CARD_SEPTEMBER_POSTED, "-200.00", "20260930", start="20260901"))
     assert _adjustments(app) == []
     assert call(app, "accounts")[0]["balance"] == -25000
@@ -714,7 +714,7 @@ def test_a_starting_file_without_rows_covers_from_the_day_it_says(app):
     """The card's Oct 1–2 file has no charges yet (a balance only). The next file brings a charge made Oct 1 that
     posted Oct 4: the Oct 2 balance doesn't have it, so it counts, though it's dated before that balance."""
     _import(app, "card-1.ofx", card_ofx([], "-200.00", "20261002", start="20261001"))
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     _import(app, "card-2.ofx", card_ofx([("20261001", "-15.00", "SAMPLE PARKING", "K3")], "-215.00", "20261012",
                                         start="20261001"))
     assert _adjustments(app) == []
@@ -724,7 +724,7 @@ def test_a_first_day_after_the_files_own_balance_says_nothing(app):
     """A bank writing nonsense: a file "starting" Oct 20 whose balance is for Oct 3. It covers from its first row's
     date (Sep 30) instead, and the next file's charges count."""
     _import(app, "card-1.ofx", card_ofx(CARD_START, "-50.00", "20261003", start="20261020"))
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     later = CARD_START + [("20261010", "-40.00", "SAMPLE GROCER", "K4")]
     _import(app, "card-2.ofx", card_ofx(later, "-90.00", "20261012", start="20261001"))
     assert _adjustments(app) == []
@@ -774,7 +774,7 @@ def test_a_starting_file_whose_rows_stop_before_its_balance_doesnt_count_them_tw
     first = ofx(SEPTEMBER, "2600.00", "20261012", start="20260901").replace("<DTEND>20261012", "<DTEND>20260915")
     _import(app, "chequing-a.ofx", first)
     _import(app, "chequing-b.ofx", ofx(MISSING + OCTOBER, "2600.00", "20261012", start="20260916"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     assert _adjustments(app) == [] and _start(app) == 105000
 
 
@@ -788,7 +788,7 @@ CARD_CURRENT = [("20261001", "-15.00", "SAMPLE PARKING", "C4"), ("20261005", "-3
 
 def _card_statement(app):
     _import(app, "card-sep.qfx", _past(card_ofx(CARD_STATEMENT, "-140.00", "20261012", start="20260903"), "20261002"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
 
 
 def test_a_cards_statement_and_current_period_downloaded_the_same_day_add_nothing(app):
@@ -802,7 +802,7 @@ def test_a_cards_download_the_same_day_that_overlaps_the_statement_goes_by_date(
     """Sep 20 – Oct 12, downloaded Oct 12 too (owing $125.00, as the statement's balance): it starts before the
     statement's last day, so what it brings dated after that day (Oct 5's and Oct 10's charges) was in that balance."""
     _import(app, "card-sep.qfx", _past(card_ofx(CARD_STATEMENT, "-125.00", "20261012", start="20260903"), "20261002"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     overlap = CARD_STATEMENT[2:] + CARD_CURRENT[1:]
     _import(app, "card-oct.qfx", card_ofx(overlap, "-125.00", "20261012", start="20260920"))
     assert _adjustments(app) == [] and call(app, "accounts")[0]["balance"] == -12500
@@ -822,7 +822,7 @@ def _two_downloads_on_oct_12(app):
     """The issue's case, the way Tangerine writes a past range."""
     _import(app, "chequing-a.ofx", _past(ofx(SEPTEMBER, "2600.00", "20261012", start="20260901"), "20260915"))
     _import(app, "chequing-b.ofx", ofx(MISSING + OCTOBER, "2600.00", "20261012", start="20260916"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
 
 
 ETRANSFER = [("20261012", "-45.00", "SAMPLE E-TRANSFER", "N1")]  # dated Oct 12, the day of the past range's balance
@@ -841,7 +841,7 @@ def test_chequing_goes_by_date_with_a_download_that_ends_after_the_balances_day(
     """Sep 1–15 downloaded Oct 12 ($2,600.00), then only Sep 16 – Oct 20, on Oct 20 ($2,580.00): what it brings from
     before Oct 12 was in that balance, and Oct 15's charge counts."""
     _import(app, "chequing-a.ofx", _past(ofx(SEPTEMBER, "2600.00", "20261012", start="20260901"), "20260915"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "chequing-b.ofx", ofx(MISSING + OCTOBER + NEXT_WEEK, "2580.00", "20261020", start="20260916"))
     assert _adjustments(app) == [] and _start(app) == 105000
 
@@ -850,7 +850,7 @@ def _oct_12_only_in_that_balance(app, balance):
     """Sep 1–15 downloaded Oct 12, then only Sep 16 – Oct 20 on Oct 20 ($2,535.00), with the e-transfer dated Oct 12:
     no download covers Oct 12 but that balance."""
     _import(app, "chequing-a.ofx", _past(ofx(SEPTEMBER, balance, "20261012", start="20260901"), "20260915"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "chequing-b.ofx", ofx(MISSING + OCTOBER + ETRANSFER + NEXT_WEEK, "2535.00", "20261020", start="20260916"))
 
 
@@ -874,7 +874,7 @@ def test_a_second_download_the_same_day_of_files_that_end_on_their_balances_day_
     5 p.m. with a $20.00 charge in between ($2,580.00). By the first one's last transaction (Oct 3) instead of the last
     day it says it covers, the charge wouldn't count, and −$20.00 would wait."""
     _import(app, "chequing-1.ofx", ofx(SEPTEMBER + MISSING + OCTOBER, "2600.00", "20261012", start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     later = SEPTEMBER + MISSING + OCTOBER + [("20261012", "-20.00", "SAMPLE CAFE CALGARY AB", "N3")]
     _import(app, "chequing-2.ofx", ofx(later, "2580.00", "20261012", start="20260901"))
     assert _adjustments(app) == [] and call(app, "accounts")[0]["balance"] == 258000
@@ -884,7 +884,7 @@ def test_a_later_downloads_row_from_the_balances_day_counts_when_the_starting_fi
     """Only a file that stops early makes its balance's day count as in that balance: Sep 1–15, downloaded the morning
     of Sep 15 ($3,000.00), then Sep 15 – Oct 10 with a $30.00 lunch from that afternoon ($2,570.00 on Oct 10)."""
     _import(app, "chequing-1.ofx", ofx(SEPTEMBER, "3000.00", "20260915", start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     lunch = [("20260915", "-30.00", "SAMPLE CAFE CALGARY AB", "L1")]
     _import(app, "chequing-2.ofx", ofx(lunch + MISSING + OCTOBER, "2570.00", "20261010", start="20260915"))
     assert _adjustments(app) == [] and _start(app) == 105000
@@ -913,7 +913,7 @@ def test_the_starting_file_covers_up_to_its_balances_day_in_the_reason(app):
     """Sep 1–15 downloaded Oct 12, then Oct 1–10 downloaded Oct 20 ($2,580.00, with a $20.00 charge from Oct 15 in no
     file). Sep 16 – Oct 12 is in the first balance: no "between Sep 15 and Oct 1"."""
     _import(app, "chequing-a.ofx", _past(ofx(SEPTEMBER, "2600.00", "20261012", start="20260901"), "20260915"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "chequing-b.ofx", _past(ofx(OCTOBER, "2580.00", "20261020", start="20261001"), "20261010"))
     [adjustment] = _adjustments(app)
     assert adjustment["amount"] == -2000
@@ -924,7 +924,7 @@ def test_a_starting_file_without_rows_says_where_a_download_may_be_missing_too(a
     """The card's Oct 1–2 file has no charges (a balance only), then Oct 10–20: by the days the first one says it
     covers, nothing covers Oct 3–9. It said "a transaction may be missing, or counted twice"."""
     _import(app, "card-1.ofx", card_ofx([], "-200.00", "20261002", start="20261001"))
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     _import(app, "card-2.ofx", card_ofx([("20261012", "-15.00", "SAMPLE PARKING", "K3")], "-255.00", "20261020",
                                         start="20261010"))
     [adjustment] = _adjustments(app)
@@ -1109,7 +1109,7 @@ def test_check_balance_on_the_day_of_a_typed_balance(app):
     """The same for a balance you typed: the bank's balance later that day is that day's, and the days before
     stay as they were."""
     account = call(app, "add_account", "Sample Savings", "savings", 100000, "2026-10-12")
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     start = call(app, "month", "2026-10")["summary"]["carried_rta"]
     assert call(app, "reconcile", account, 99000)["adjusted"] == -1000
     assert call(app, "accounts")[0]["balance"] == 99000
@@ -1142,7 +1142,7 @@ def test_a_changed_box_on_3_balances_takes_the_apps_waiting_adjustment_away(app)
     assert [a["amount"] for a in _adjustments(app)] == [-30000]
     account = call(app, "accounts")[0]
     call(app, "set_balance", account_id=account["id"], cents=259000, date=account["balance_date"])
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     assert _adjustments(app) == [] and _start(app) == 74000
     _import(app, "chequing-sep.ofx", ofx(MISSING, "2700.00", "20260930"))
     assert _adjustments(app) == [] and _start(app) == 104000
@@ -1190,7 +1190,7 @@ def test_the_banks_row_keeps_the_category_you_gave_the_adjustment(app, monkeypat
 def test_undoing_check_balance_puts_the_balance_back(app):
     """Check balance… is a small step: undone straight away, the day's balance it changed included."""
     account = call(app, "add_account", "Sample Savings", "savings", 100000, "2026-10-12")
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     assert call(app, "reconcile", account, 99000)["adjusted"] == -1000
     assert call(app, "undo")["undone"] == "Balance adjustment"
     assert call(app, "accounts")[0]["balance"] == 100000 and _adjustments(app) == []
@@ -1223,7 +1223,7 @@ def test_a_cards_check_balance_adjustment_goes_when_the_next_file_brings_the_cha
     posted after that file). The Oct 1–20 file brings them, so the −$30.00 goes."""
     _import(app, "card-1.ofx", card_ofx([("20261005", "-500.00", "SAMPLE GROCER", "C1")], "-500.00", "20261010",
                                         start="20261001"))
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     card = call(app, "accounts")[0]["id"]
     assert call(app, "reconcile", card, 53000)["adjusted"] == -3000
     monkeypatch.setenv("INAB_TODAY", "2026-10-21")
@@ -1384,7 +1384,7 @@ def test_after_merge_into_removing_the_copys_file_whose_balance_won_puts_back_th
     _import(app, "chequing-1.ofx", ofx(SEPTEMBER, "3000.00", "20260915"))
     _new_account(app, "copy.ofx", ofx(SEPTEMBER + MISSING + OCTOBER + LATE, "2590.00", "20261012", acct_id=COPY,
                                       start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _merge(app, "Copy", "SAMPLE CU Chequing")
     _remove_import(app, "copy.ofx")
     assert _balance(app) == 300000 and _waiting(app) == [] and _start(app) == 105000
@@ -1393,7 +1393,7 @@ def test_after_merge_into_removing_the_copys_file_whose_balance_won_puts_back_th
 def test_after_merge_into_removing_the_accounts_newest_file_puts_back_the_copys_newer_balance(app):
     _import(app, "chequing-1.ofx", ofx(SEPTEMBER, "3000.00", "20260915"))
     _new_account(app, "copy.ofx", ofx(OCTOBER, "2600.00", "20261010", acct_id=COPY, start="20261001"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "chequing-2.ofx", ofx(LATE, "2590.00", "20261012", start="20261011"))
     _merge(app, "Copy", "SAMPLE CU Chequing")
     _remove_import(app, "chequing-2.ofx")
@@ -1403,7 +1403,7 @@ def test_after_merge_into_removing_the_accounts_newest_file_puts_back_the_copys_
 def test_removing_the_file_the_check_starts_from_starts_it_from_the_next_file_with_a_balance(app):
     _import(app, "chequing-oct.ofx", ofx(MISSING + OCTOBER + LATE, "2590.00", "20261012", start="20260916"))
     _import(app, "chequing-sep.ofx", ofx(SEPTEMBER, "3000.00", "20260915", start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "chequing-3.ofx", ofx(NEXT_WEEK, "2570.00", "20261020", start="20261013"))
     _remove_import(app, "chequing-oct.ofx")
     assert _waiting(app) == [(-41000, "2026-10-20")] and _start(app) == 105000
@@ -1412,7 +1412,7 @@ def test_removing_the_file_the_check_starts_from_starts_it_from_the_next_file_wi
 def test_removing_the_file_whose_balance_is_used_keeps_another_files_balance(app):
     _import(app, "sep.ofx", ofx(SEPTEMBER, "2950.00", "20260915", start="20260901"))
     _import(app, "aug.ofx", ofx(AUGUST, "1000.00", "20260831", start="20260801"))
-    call(app, "finish_onboarding", "2026-08")
+    finish_setup(app, "2026-08")
     _remove_import(app, "sep.ofx")
     assert call(app, "accounts")[0]["balance"] is not None
     account = call(app, "accounts")[0]["id"]
@@ -1447,7 +1447,7 @@ def test_removing_the_next_file_keeps_the_balance_you_corrected_on_3_balances(ap
     replaces it. Remove import of October's file: $3,100.00 as you typed it, with no check, not the file's $3,000.00."""
     _import(app, "sep.ofx", ofx(SEPTEMBER, "3000.00", "20260915", start="20260901"))
     call(app, "set_balance", _only_account(app), 310000, "2026-09-15")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "oct.ofx", ofx(OCTOBER, "2600.00", "20261010", start="20261001"))
     _remove_import(app, "oct.ofx")
     assert _books(app) == ("2026-09-15", 310000, "typed", None)
@@ -1458,7 +1458,7 @@ def test_removing_the_next_file_keeps_a_balance_set_the_day_of_a_download(app, m
     removed: the balance you set, not the morning file's."""
     monkeypatch.setenv("INAB_TODAY", "2026-09-15")
     _import(app, "morning.ofx", ofx(SEPTEMBER, "3000.00", "20260915", start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     call(app, "set_balance", _only_account(app), 295000)  # today, Sep 15
     monkeypatch.setenv("INAB_TODAY", "2026-10-12")
     _import(app, "next.ofx", ofx(OCTOBER, "2600.00", "20261010", start="20260916"))
@@ -1468,7 +1468,7 @@ def test_removing_the_next_file_keeps_a_balance_set_the_day_of_a_download(app, m
 
 def _typed_then_october_then_september(app):
     call(app, "add_account", "Sample Chequing", "chequing", 150000, "2026-09-01")  # typed: $1,500.00 on Sep 1
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _into(app, "oct.ofx", ofx(OCTOBER, "2600.00", "20261010", start="20261001"))
     _import(app, "sep.ofx", ofx(SEPTEMBER, "3000.00", "20260915", start="20260901"))  # older: found later
 
@@ -1487,7 +1487,7 @@ def test_older_files_found_later_take_the_balance_over_in_turn(app):
     """As above with two older files found later, Sep 10's then Sep 20's: removing October's leaves Sep 20's balance,
     checked from Sep 10's (the first to replace the typed one); removing Sep 20's then leaves Sep 10's."""
     call(app, "add_account", "Sample Chequing", "chequing", 150000, "2026-09-01")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _into(app, "oct.ofx", ofx(OCTOBER, "2600.00", "20261010", start="20261001"))
     _import(app, "sep10.ofx", ofx(SEPTEMBER, "3000.00", "20260910", start="20260901"))
     _import(app, "sep20.ofx", ofx(SEPTEMBER, "3050.00", "20260920", start="20260901"))
@@ -1503,7 +1503,7 @@ def test_an_import_from_before_version_8_puts_back_the_balance_it_replaced(app):
     """An import from before version 8 didn't say where the balance it replaced came from (anchor_before_source NULL):
     that balance comes back, as before #169, not an older file's."""
     call(app, "add_account", "Sample Chequing", "chequing", 290000, "2026-09-30")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _into(app, "aug.ofx", ofx(AUGUST, "1000.00", "20260831", start="20260801"))  # older than the typed balance
     _import(app, "oct.ofx", ofx(OCTOBER, "2600.00", "20261010", start="20261001"))
     app.db.conn.execute("UPDATE imports SET anchor_before_source = NULL")  # as a version 7 import
@@ -1517,7 +1517,7 @@ def test_reading_kept_files_again_keeps_the_card_balance_sign_the_import_settled
     so removing the later file brings back $130.00 owed, not in your favour."""
     n = card_number("4444")
     card = call(app, "add_account", "Sample Visa", "credit_card", 10000, "2026-09-30")  # owe $100.00 on Sep 30
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     call(app, "set_file_accounts", str(write(app.test_downloads, "c1.ofx", card_ofx(
         [("20261005", "-30.00", "SAMPLE BAKERY", "O1")], "130.00", "20261010", acct_id=n, start="20261001"))),
         [{"index": 0, "account_id": card}])
@@ -1536,7 +1536,7 @@ def test_reading_kept_files_again_settles_an_older_card_files_balance_by_the_app
     zero is read the way the app's balance for that day says (owed), as its import read it, not as written."""
     n = card_number("4444")
     card = call(app, "add_account", "Sample Visa", "credit_card", 10000, "2026-09-30")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     pick = [{"index": 0, "account_id": card}]
     call(app, "set_file_accounts", str(write(app.test_downloads, "c1.ofx", card_ofx(
         [("20261005", "-30.00", "SAMPLE BAKERY", "O1")], "130.00", "20261010", acct_id=n, start="20261001"))), pick)
@@ -1557,7 +1557,7 @@ def test_merging_a_copy_with_a_newer_balance_after_a_later_file_leaves_nothing_w
     $650.00."""
     _import(app, "chequing-1.ofx", ofx(SEPTEMBER, "3000.00", "20260915"))
     _import(app, "copy.ofx", ofx(SEPTEMBER + MISSING + OCTOBER + LATE, "2590.00", "20261012", acct_id="999111222333"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "chequing-2.ofx", ofx(MISSING + OCTOBER, "2600.00", "20261010"))
     chequing, copy = sorted(call(app, "accounts"), key=lambda a: a["id"])
     call(app, "merge_accounts", copy["id"], chequing["id"])
@@ -1572,7 +1572,7 @@ def test_a_copy_imported_first_with_the_missing_payments_explains_the_accounts_g
     and nothing waits (the −$300.00 stayed beside the payments, and September started at $1,350.00)."""
     _new_account(app, "copy.ofx", ofx(SEPTEMBER + MISSING, "2700.00", "20260930", acct_id=COPY))
     _new_account(app, "chequing-1.ofx", ofx(SEPTEMBER, "3000.00", "20260915"), "Chequing")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "chequing-2.ofx", ofx(OCTOBER, "2600.00", "20261010"))
     assert [a["amount"] for a in _adjustments(app)] == [-30000]
     _merge(app, "Copy" if into == "Chequing" else "Chequing", into)
@@ -1585,7 +1585,7 @@ def test_a_copys_newer_file_with_rows_the_account_has_already(app, monkeypatch):
     and September started at $1,460.00)."""
     _import(app, "chequing.ofx", ofx(SEPTEMBER + MISSING + OCTOBER + LATE, "2590.00", "20261012"))
     _new_account(app, "copy-1.ofx", ofx(SEPTEMBER, "3000.00", "20260915", acct_id=COPY))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     monkeypatch.setenv("INAB_TODAY", "2026-10-21")
     _import(app, "copy-2.ofx", ofx(MISSING + OCTOBER + LATE + LATER, "2570.00", "20261020", acct_id=COPY))
     _merge(app, "Copy", "SAMPLE CU Chequing")
@@ -1598,7 +1598,7 @@ def test_a_copy_imported_first_whose_newer_balance_wins(app):
     September started at $2,600.00)."""
     _new_account(app, "copy.ofx", ofx(SEPTEMBER + MISSING + OCTOBER + LATE, "2590.00", "20261012", acct_id=COPY))
     _new_account(app, "chequing-1.ofx", ofx(SEPTEMBER, "3000.00", "20260915"), "Chequing")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "chequing-2.ofx", ofx(MISSING + OCTOBER, "2600.00", "20261010"))
     _merge(app, "Copy", "Chequing")
     assert _adjustments(app) == [] and _start(app) == 105000 and _balance(app) == 259000
@@ -1608,7 +1608,7 @@ def test_the_copys_gap_goes_when_the_account_has_its_payments(app):
     """The copy has Sep 1–15 and October, so its −$300.00 waits. Chequing has one file, Sep 1 – Oct 12 ($2,590.00), with
     every payment, imported last. Merge the copy into Chequing: Chequing's balance wins and the −$300.00 goes."""
     _new_account(app, "copy-1.ofx", ofx(SEPTEMBER, "3000.00", "20260915", acct_id=COPY))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "copy-2.ofx", ofx(OCTOBER, "2600.00", "20261010", acct_id=COPY))
     assert [a["amount"] for a in _adjustments(app)] == [-30000]
     _new_account(app, "chequing.ofx", ofx(SEPTEMBER + MISSING + OCTOBER + LATE, "2590.00", "20261012"), "Chequing")
@@ -1637,7 +1637,7 @@ def test_yours_asks_when_the_copys_transactions_bring_its_money(app):
     files, has them: once merged, the Inbox asks whether to remove yours (it counted twice: $1,350.00)."""
     _new_account(app, "copy.ofx", ofx(SEPTEMBER + MISSING, "2700.00", "20260930", acct_id=COPY))
     _new_account(app, "chequing-1.ofx", ofx(SEPTEMBER, "3000.00", "20260915"), "Chequing")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "chequing-2.ofx", ofx(OCTOBER, "2600.00", "20261010"))
     [mine] = _adjustments(app)
     call(app, "categorize", txn_ids=[mine["id"]], category_id=_income(app))
@@ -1655,7 +1655,7 @@ def _checked_before_the_copy(app):
     are in the copy's file."""
     _import(app, "chequing-1.ofx", ofx(SEPTEMBER, "3000.00", "20260915"))
     _new_account(app, "copy.ofx", ofx(SEPTEMBER + MISSING + OCTOBER + LATE, "2590.00", "20261012", acct_id=COPY))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "chequing-2.ofx", ofx(MISSING + OCTOBER, "2600.00", "20261010"))
     chequing = next(a["id"] for a in call(app, "accounts") if a["name"] != "Copy")
     assert call(app, "reconcile", chequing, 259000)["adjusted"] == -1000
@@ -1688,7 +1688,7 @@ def test_a_check_balance_adjustment_newer_than_the_winning_balance_waits_for_the
     whose balance is as new, takes it over."""
     _import(app, "chequing-1.ofx", ofx(SEPTEMBER, "3000.00", "20260915"))
     _new_account(app, "copy.ofx", ofx(SEPTEMBER + MISSING + OCTOBER + LATE, "2590.00", "20261012", acct_id=COPY))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "chequing-2.ofx", ofx(MISSING + OCTOBER, "2600.00", "20261010"))
     monkeypatch.setenv("INAB_TODAY", "2026-10-14")
     chequing = next(a["id"] for a in call(app, "accounts") if a["name"] != "Copy")
@@ -1739,7 +1739,7 @@ def test_a_files_balance_wins_over_a_typed_one_for_the_same_day(app):
     one stayed, so the next file's balance was taken as it is: September started at $1,030.00)."""
     call(app, "add_account", "Chequing", "chequing", 259000, "2026-10-12")
     _new_account(app, "copy.ofx", ofx(SEPTEMBER + MISSING + OCTOBER + LATE, "2590.00", "20261012"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _merge(app, "Copy", "Chequing")
     [account] = call(app, "accounts")
     assert (account["anchor_source"], account["balance"]) == ("file", 259000)
@@ -1771,7 +1771,7 @@ def test_a_cards_copy_with_a_newer_balance(app):
     _import(app, "card-1.ofx", card_ofx(CARD_SEP, "-100.00", "20260915", start="20260901"))
     _new_account(app, "copy.ofx", card_ofx(CARD_SEP + CARD_LATE_SEP + CARD_OCT + CARD_POSTED_LATE, "-202.00", "20261012",
                                            acct_id=card_number("5555"), start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "card-2.ofx", card_ofx(CARD_LATE_SEP + CARD_OCT, "-190.00", "20261010", start="20260916"))
     card, copy = sorted(call(app, "accounts"), key=lambda a: a["id"])
     call(app, "merge_accounts", copy["id"], card["id"])
@@ -1806,7 +1806,7 @@ def test_removing_a_file_after_the_merge_takes_the_transactions_it_brought_first
     _import(app, "chequing-1.ofx", ofx(SEPTEMBER, "3000.00", "20260915"))
     _new_account(app, "copy.ofx", ofx(SEPTEMBER + MISSING + OCTOBER, "2600.00", "20261010", acct_id=COPY,
                                       start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     _import(app, "chequing-2.ofx", ofx(MISSING + OCTOBER + LATE, "2590.00", "20261012", start="20260916"))
     _merge(app, "Copy", "SAMPLE CU Chequing")
     assert _adjustments(app) == [] and _balance(app) == 259000
@@ -1877,7 +1877,7 @@ def _bring_in(app, files, numbers, card):
             _new_account(app, f"file-{i}.ofx", text, f"Account {number[-4:]}")
             made.add(number)
         if i == 0:
-            call(app, "finish_onboarding", "2026-09")
+            finish_setup(app, "2026-09")
 
 
 def _outcome(app):

@@ -15,7 +15,7 @@ import pytest
 import backups
 import changes
 from db import Database
-from helpers import call, write
+from helpers import call, finish_setup, write
 from service import BudgetService
 from settings import Settings
 
@@ -87,7 +87,7 @@ def budgets(app, tmp_path):
         gid = call(app, "add_group", group)
         for n in names:
             call(app, "add_category", gid, n)
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     call(app, "set_assigned", "2026-10", cat(app, "Food"), 30000)
     return Budgets(tmp_path, app)
 

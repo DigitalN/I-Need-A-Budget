@@ -3,15 +3,16 @@
 
 from pathlib import Path
 
-from helpers import call
+from helpers import call, finish_setup
 
 PAGE = (Path(__file__).resolve().parents[2] / "Application Files" / "index.html").read_text(encoding="utf-8")
 
 
 def test_start_here_is_an_undo_step(app):
     """Issue #54: ⌘Z used to undo the step before it, and the start stayed moved."""
+    call(app, "add_group", "Everyday", None, True)  # setting up needs a category
     call(app, "add_account", "Wallet", "cash", 100000, "2026-07-31")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     call(app, "set_budget_start", "2026-08")
     assert call(app, "bootstrap")["budget_start"] == "2026-08"
     assert call(app, "undo")["undone"] == "Change budget start"
@@ -21,7 +22,7 @@ def test_start_here_is_an_undo_step(app):
 
 def test_finishing_onboarding_doesnt_add_a_change_budget_start_step(app):
     call(app, "add_account", "Wallet", "cash", 100000, "2026-07-31")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     assert call(app, "bootstrap")["budget_start"] == "2026-09"
     assert call(app, "undo")["undone"] != "Change budget start"
 

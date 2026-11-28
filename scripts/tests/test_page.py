@@ -465,7 +465,43 @@ def test_categories_are_edited_on_the_budget_page():
     assert ".btable .tool { opacity: 0; transition: opacity .5s ease;" in PAGE  # fading over 0.5 s
     assert "nearTools" not in PAGE  # no reach around the pointer: too busy
     assert "beginDrag(e, { root: () => $('.btable'), redraw: renderBudget })" in PAGE
-    assert "bindCategoryEditor($('#ob-cats'))" in PAGE and "body.dataset.bound" not in PAGE
+    assert "bindCategoryEditor($('#ob-cats'), " in PAGE and "body.dataset.bound" not in PAGE
+
+
+def test_no_category_of_yours_always_has_a_way_forward():
+    """+ is only on a Budget page row, so a budget with no group of yours had no way to make one
+    (the maintainer set up 1.5.0 with none: a blank page). Onboarding's Continue stays and says why
+    in a line under its list, with finish_onboarding's words, until there's a category of yours;
+    the Budget page then shows an empty state whose Add a group makes one as + does, above Debt
+    Payments if there is one; the category picker says where they're made."""
+    import service
+    assert f"const NEED_A_CATEGORY = '{service.NEED_A_CATEGORY}';" in PAGE
+    assert "ob.needCategory = ob.step === 1 && !hasOwnCategory();" in PAGE and "if (!ob.needCategory) ob.step += 1;" in PAGE
+    assert '<p class="small neg" id="ob-need" style="margin:8px 0 0">${esc(NEED_A_CATEGORY)}</p>' in PAGE
+    assert "$('#ob-need').hidden = !ob.needCategory;" in PAGE  # it goes as soon as there's one
+    assert "ob.step = Math.max(0, ob.step - 1); ob.needCategory = false;" in PAGE  # Back still works
+    empty = re.search(r"if \(!view\.groups\.some\(g => g\.role === 'normal'\)\) \{\s*bodies\.unshift\(`(.*?)`\);", PAGE, re.S)
+    assert empty and re.findall(r'data-act="([a-z-]+)"', empty.group(1)) == ["first-group"]
+    assert "else if (act === 'first-group') newGroupAbove(null);" in PAGE
+    assert "call('add_group', [name, before, true])" in PAGE  # with its "New Spending Category", one undo step
+    assert "if (!q && !hasOwnCategory()) html += '<div class=\"o faint\">Add your categories on the Budget page.</div>';" in PAGE
+
+
+def test_a_category_of_yours_is_a_shown_one_in_a_group_of_yours():
+    """What onboarding's Continue and the category picker look for, as finish_onboarding does:
+    the app's own Income and Interest & Fees don't count, nor an empty group or hidden ones."""
+    rule = _run_node(_js("hasOwnCategory") + """
+const cases = {
+  none: [],
+  apps_own: [{ role: 'income', categories: [{ hidden: 0 }] }, { role: 'debt', categories: [{ hidden: 0 }] }],
+  empty_group: [{ role: 'normal', categories: [] }],
+  hidden_only: [{ role: 'normal', categories: [{ hidden: 1 }] }],
+  one: [{ role: 'normal', categories: [] }, { role: 'normal', categories: [{ hidden: 1 }, { hidden: 0 }] }],
+};
+const state = {};
+console.log(JSON.stringify(Object.fromEntries(Object.entries(cases).map(([k, v]) => { state.categories = v; return [k, hasOwnCategory()]; }))));
+""")
+    assert rule == {"none": False, "apps_own": False, "empty_group": False, "hidden_only": False, "one": True}
 
 
 def test_keys_the_page_acts_on_are_marked_handled():

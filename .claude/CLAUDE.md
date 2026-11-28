@@ -910,6 +910,14 @@ Don't undo these without asking:
   each time it's drawn: bound to the shared pop-up the editor was once in, they piled up,
   one more set per opening, so one Return added a category five times, and Return
   stopped working in other pop-ups.
+- **There's always a way to a category of yours** (the maintainer set up 1.5.0 with none and
+  got a blank Budget page: + is only on a row). Setting up can't finish without a shown
+  category in a group of yours: Continue on the categories step stays and says "Add at least
+  one category to continue." under the list, and `finish_onboarding` refuses with the same
+  words. The Budget page with no group of yours (every one deleted, or a budget set up before)
+  shows "No categories yet" with Add a group, made as + on a group makes one (above Debt
+  Payments if there is one). Deleting the last one isn't refused: that empty state is the way
+  back. The category picker with none of yours says "Add your categories on the Budget page."
 - Budgeting is **as each paycheque lands** (Assign money… fills categories up to their
   budgeted amount, in order), not a lump at the start of the month.
 - **Credit cards YNAB-style** (payment categories, paying down a balance), with room for a

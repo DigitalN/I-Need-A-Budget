@@ -1150,12 +1150,12 @@ def test_a_second_log_off_after_one_called_off_quits(tmp_path, monkeypatch):
 
 def test_a_backup_restored_on_another_mac_keeps_the_overspending_choice(app, tmp_path):
     """Overspending and Usual's months are the budget's own (issue #153): a backup carries them."""
-    from helpers import call
+    from helpers import call, finish_setup
     from service import BudgetService
     from settings import Settings
 
     wallet = call(app, "add_account", "Wallet", "cash", 100000, "2026-08-31")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     food = call(app, "add_category", call(app, "add_group", "Everyday"), "Food")
     call(app, "add_transaction", wallet, "2026-09-10", "SAMPLE CAFE CALGARY AB", -5000, food)  # overspent
     call(app, "save_settings", {"overspending": "carry_over"})

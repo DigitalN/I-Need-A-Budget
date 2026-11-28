@@ -4,14 +4,14 @@ its line in the category being looked at. Made-up data only."""
 
 from pathlib import Path
 
-from helpers import call
+from helpers import call, finish_setup
 
 PAGE = (Path(__file__).resolve().parents[2] / "Application Files" / "index.html").read_text(encoding="utf-8")
 
 
 def _warehouse(app):
     wallet = call(app, "add_account", "Wallet", "cash", 100000, "2026-08-31")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     gid = call(app, "add_group", "Everyday")
     call(app, "add_category", gid, "Food")
     call(app, "add_category", gid, "Household")

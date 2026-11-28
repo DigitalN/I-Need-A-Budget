@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 import subscriptions
-from helpers import call, categories
+from helpers import call, categories, finish_setup
 from test_inbox import Budget
 
 PAGE = (Path(__file__).resolve().parents[2] / "Application Files" / "index.html").read_text(encoding="utf-8")
@@ -18,7 +18,7 @@ def _cash_budget(app):
     """$100.00 of cash, a Food budget of $60.00 and Fun Money of $40.00, $150.00 assigned: Ready to assign is -$50.00."""
     ids = categories(app, {"Everyday": ["Food", "Fun Money"]})
     wallet = call(app, "add_account", "Wallet", "cash", 10000, "2026-09-30")
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     call(app, "set_monthly_budget", ids["Food"], 6000)
     call(app, "set_monthly_budget", ids["Fun Money"], 4000)
     call(app, "set_assigned", "2026-10", ids["Food"], 15000)
@@ -68,7 +68,7 @@ def test_a_subscriptions_cost_a_year_isnt_a_rounded_month_times_twelve(tmp_path)
 def test_the_dashboard_gives_the_difference_and_the_above_usual_amount(app):
     ids = categories(app, {"Everyday": ["Food"], "Income group": []})
     wallet = call(app, "add_account", "Wallet", "cash", 100000, "2026-02-28")
-    call(app, "finish_onboarding", "2026-03")
+    finish_setup(app, "2026-03")
     for month in ("2026-03", "2026-04", "2026-05", "2026-06"):
         call(app, "add_transaction", wallet, f"{month}-10", "Sample Shop", -10000, ids["Food"])
     call(app, "add_transaction", wallet, "2026-07-10", "Sample Shop", -20000, ids["Food"])  # twice its usual
@@ -98,7 +98,7 @@ def test_the_inbox_gives_each_group_its_total(tmp_path):
 def test_categorize_returns_what_the_items_came_to(app):
     ids = categories(app, {"Everyday": ["Food"]})
     wallet = call(app, "add_account", "Wallet", "cash", 10000, "2026-09-30")
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     a = call(app, "add_transaction", wallet, "2026-10-02", "Sample Shop", -1250)
     b = call(app, "add_transaction", wallet, "2026-10-03", "Sample Shop", -980)
     ids_ = [a["id"], b["id"]]

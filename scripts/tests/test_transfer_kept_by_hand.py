@@ -6,7 +6,7 @@ their file. Made-up data only."""
 
 import pytest
 
-from helpers import bank_csv, call, categories, txns, write
+from helpers import bank_csv, call, categories, finish_setup, txns, write
 
 ATM = ("10/05/2026", "ABM Withdrawal - SAMPLE BANK", "ABM Withdrawal - SAMPLE BANK", "-100.00")
 PAY = ("09/15/2026", "PAYROLL DEPOSIT SAMPLE CO", "PAYROLL DEPOSIT SAMPLE CO", "2000.00")
@@ -34,7 +34,7 @@ class Budget:
         self.savings = next(a["id"] for a in call(app, "accounts") if a["kind"] == "savings")
         call(app, "set_balance", self.chequing, 300000, "2026-10-11")
         self.wallet = call(app, "add_account", "Wallet", "cash", 4000, "2026-09-30")
-        call(app, "finish_onboarding", "2026-09")
+        finish_setup(app, "2026-09")
         self.atm = next(t["id"] for t in txns(app) if t["amount"] == -10000)
         assert self.row(self.atm)["status"] == "review"
 
