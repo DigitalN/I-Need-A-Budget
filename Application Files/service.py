@@ -208,11 +208,8 @@ class BudgetService:
 
     @exposed
     def bootstrap(self):
-        with self.db.read() as c:
-            onboarded = self.db.get_meta("onboarded") == "1"
-            has_categories = c.execute("SELECT COUNT(*) FROM categories WHERE debt_account_id IS NULL").fetchone()[0]
         return {
-            "onboarded": onboarded, "has_categories": bool(has_categories),
+            "onboarded": self.db.get_meta("onboarded") == "1",
             "today": self.today(), "current_month": self.current_month(), "budget_start": self.budget_start(),
             "settings": self.get_settings(), "app": self._app_info(), "counts": self.counts(),
             "undo": self.db.undo_label(),
@@ -1158,8 +1155,10 @@ class BudgetService:
 
     @exposed
     def use_starter_categories(self):
+        """Onboarding offers it while no group is yours. The app's own categories don't count: an
+        imported file's interest makes Income, a fee Interest & Fees, before this step."""
         with self.db.write("Add starter categories") as c:
-            if c.execute("SELECT COUNT(*) FROM categories WHERE debt_account_id IS NULL").fetchone()[0]:
+            if c.execute("SELECT 1 FROM category_groups WHERE role = 'normal'").fetchone():
                 return self.categories()
             for i, (group, names) in enumerate(STARTER_CATEGORIES):
                 gid = c.execute("INSERT INTO category_groups (name, sort) VALUES (?, ?)", (group, i + 1)).lastrowid
