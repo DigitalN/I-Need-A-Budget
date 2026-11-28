@@ -52,6 +52,8 @@ def exposed(fn):
 
 # What a group made by hand starts with, to rename (numbered if it's taken).
 NEW_CATEGORY_NAME = "New Spending Category"
+# Why setting up can't finish without one (finish_onboarding; onboarding's Continue says it too).
+NEED_A_CATEGORY = "Add at least one category to continue."
 
 STARTER_CATEGORIES = [
     ("Bills", ["Rent / Mortgage", "Utilities", "Phone & Internet", "Insurance", "Subscriptions"]),
@@ -206,11 +208,8 @@ class BudgetService:
 
     @exposed
     def bootstrap(self):
-        with self.db.read() as c:
-            onboarded = self.db.get_meta("onboarded") == "1"
-            has_categories = c.execute("SELECT COUNT(*) FROM categories WHERE debt_account_id IS NULL").fetchone()[0]
         return {
-            "onboarded": onboarded, "has_categories": bool(has_categories),
+            "onboarded": self.db.get_meta("onboarded") == "1",
             "today": self.today(), "current_month": self.current_month(), "budget_start": self.budget_start(),
             "settings": self.get_settings(), "app": self._app_info(), "counts": self.counts(),
             "undo": self.db.undo_label(),
@@ -1156,8 +1155,10 @@ class BudgetService:
 
     @exposed
     def use_starter_categories(self):
+        """Onboarding offers it while no group is yours. The app's own categories don't count: an
+        imported file's interest makes Income, a fee Interest & Fees, before this step."""
         with self.db.write("Add starter categories") as c:
-            if c.execute("SELECT COUNT(*) FROM categories WHERE debt_account_id IS NULL").fetchone()[0]:
+            if c.execute("SELECT 1 FROM category_groups WHERE role = 'normal'").fetchone():
                 return self.categories()
             for i, (group, names) in enumerate(STARTER_CATEGORIES):
                 gid = c.execute("INSERT INTO category_groups (name, sort) VALUES (?, ?)", (group, i + 1)).lastrowid
@@ -1172,7 +1173,13 @@ class BudgetService:
         """Not an undo step, and it leaves the steps before it: ⌘Z on the Dashboard can still undo
         the last thing done while setting up. The accounts made so far are onboarding's (meta
         `last_onboarding_account`, the newest of them): one added after the budget was set up can be
-        new rather than missing its history (Figures.coverage, issue #83)."""
+        new rather than missing its history (Figures.coverage, issue #83). Refused until a group of
+        yours holds a category you can use: the Budget page's + is only on a row, so a budget with
+        none had no way to make one."""
+        with self.db.read() as c:
+            if not c.execute("SELECT 1 FROM categories c JOIN category_groups g ON g.id = c.group_id "
+                             "WHERE g.role = 'normal' AND c.hidden = 0").fetchone():
+                raise UserError(NEED_A_CATEGORY)
         self._set_budget_start(start_month)
         with self.db.write(keep_undo=True) as c:
             ledger.income_category(c)

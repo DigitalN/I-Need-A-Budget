@@ -9,7 +9,7 @@ import pytest
 import ledger
 import subscriptions
 from errors import UserError
-from helpers import call, categories
+from helpers import call, categories, finish_setup
 from test_inbox import Budget
 
 
@@ -92,7 +92,7 @@ def test_the_service_checks_categories_on_every_path(app):
     ids = categories(app, {"Everyday": ["Food", "Subscriptions"]})
     cheq = call(app, "add_account", "Chequing", "chequing", 100000, "2026-09-30")
     card = call(app, "add_account", "Sample Visa", "credit_card", 0, "2026-09-30")
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     payment = ledger.payment_categories(app.db.conn)[card]
     charge = call(app, "add_transaction", card, "2026-10-05", "SAMPLE ARCADE", -4000)["id"]
 
@@ -116,7 +116,7 @@ def test_the_service_checks_categories_on_every_path(app):
 def test_a_hand_added_charge_in_a_subscriptions_category_asks_whats_it_for(app):
     ids = categories(app, {"Everyday": ["Food", "Subscriptions"]})
     cheq = call(app, "add_account", "Chequing", "chequing", 100000, "2026-09-30")
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     added = call(app, "add_transaction", cheq, "2026-10-05", "Sample Streaming", -2999, ids["Subscriptions"])
     assert added["question"]["amount"] == 2999 and added["question"]["txn_id"] == added["id"]
     plain = call(app, "add_transaction", cheq, "2026-10-06", "Sample Cafe", -450, ids["Food"])

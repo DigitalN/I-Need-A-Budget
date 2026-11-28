@@ -12,7 +12,7 @@ import importer
 from importer import Row
 import csvlayout
 import test_balance_check as check
-from helpers import CARD_FILE, bank_csv, call, card_csv, card_number, write
+from helpers import CARD_FILE, bank_csv, call, card_csv, card_number, finish_setup, write
 from test_card_signs import card_ofx
 
 CAFE_1 = "bd76e32e09c1a550d953"  # 2026-10-01, -$4.50, SAMPLE CAFE CALGARY AB, the first in its file
@@ -170,7 +170,7 @@ def test_stored_when_a_rows_own_fingerprint_is_taken(app):
     its own: its fingerprint is the first's, so it's stored under the next occurrence (_free_fingerprint)."""
     check._import(app, "a.ofx", check.ofx([("20260912", "-4.00", "SAMPLE COFFEE CALGARY AB", "C1")], "996.00", "20260912",
                                           start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     check._import(app, "b.ofx", check.ofx([("20260914", "-4.00", "SAMPLE COFFEE CALGARY", "C1"),
                                            ("20260912", "-4.00", "SAMPLE COFFEE CALGARY AB", "C2")], "992.00", "20260920",
                                           start="20260912"))

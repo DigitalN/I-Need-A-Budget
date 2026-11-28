@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import CARD_FILE, bank_csv, call, card_csv, categories, txns, write
+from helpers import CARD_FILE, bank_csv, call, card_csv, categories, finish_setup, txns, write
 
 PAGE = (Path(__file__).resolve().parents[2] / "Application Files" / "index.html").read_text(encoding="utf-8")
 
@@ -119,8 +119,9 @@ def test_a_recheck_clears_undo_only_when_it_changes_something(app):
 
 
 def test_finishing_onboarding_keeps_the_steps_before_it(app):
+    call(app, "add_group", "Everyday", None, True)  # setting up needs a category
     call(app, "add_account", "Wallet", "cash", 5000, "2026-08-31")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     assert call(app, "undo_step")["label"] == "Add account Wallet"
 
 
@@ -146,7 +147,7 @@ def test_big_steps_say_what_undoing_them_does(app):
     empty = call(app, "add_group", "Someday")
     call(app, "delete_group", empty)
     assert _step(app) == ("Delete group", True, "Someday comes back.")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     call(app, "set_budget_start", "2026-08")
     assert _step(app) == ("Change budget start", True, "The budget starts in September 2026 again.")
 
@@ -155,7 +156,7 @@ def test_catching_up_past_months_is_big(app):
     wallet = call(app, "add_account", "Wallet", "cash", 50000, "2026-07-31")
     ids = categories(app, {"Fun": ["Cafes"]})
     call(app, "add_transaction", wallet, "2026-08-14", "Sample Cafe", -1250, ids["Cafes"])
-    call(app, "finish_onboarding", "2026-08")
+    finish_setup(app, "2026-08")
     call(app, "catch_up_all")
     assert _step(app) == ("Catch up past months", True,
                           "What's assigned from August 2026 to September 2026 goes back to what it was.")

@@ -2,7 +2,7 @@
 """A transaction added by hand is the same one the bank's file brings later, not a second one.
 Made-up data only."""
 
-from helpers import call, categories, write
+from helpers import call, categories, finish_setup, write
 
 
 def ofx(rows, balance, as_of, acct_id="000111222333", org="SAMPLE BANK"):
@@ -22,7 +22,7 @@ def _account(app):
     first = write(app.test_downloads, "chq-1.ofx", ofx([("20261001", "2000.00", "PAYROLL DEPOSIT SAMPLE CO", "C1")],
                                                        "2000.00", "20261001"))
     call(app, "import_files", [str(first)])
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     return call(app, "accounts")[0]["id"]
 
 
@@ -241,7 +241,7 @@ def test_removing_the_file_the_check_starts_from_as_well(app, monkeypatch, tmp_p
         _remove(app, name)
     replay = check._service(tmp_path / "replay")
     check._import(replay, "chequing-2.ofx", check.ofx(check.MISSING + check.OCTOBER, "2600.00", "20261012"))
-    call(replay, "finish_onboarding", "2026-09")
+    finish_setup(replay, "2026-09")
     monkeypatch.setenv("INAB_TODAY", "2026-10-12")
     call(replay, "reconcile", call(replay, "accounts")[0]["id"], 259000)
     [theirs] = check._adjustments(replay)
@@ -282,7 +282,7 @@ def test_after_merge_into_the_one_kept_still_goes_back_to_yours(app):
     food = categories(app, {"Everyday": ["Food"]})["Food"]
     grocer = [("20260912", "-80.00", "SAMPLE GROCER CALGARY AB", "G1")]
     check._import(app, "chequing-1.ofx", check.ofx(check.SEPTEMBER + grocer, "2920.00", "20260915"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     check._new_account(app, "copy-1.ofx", check.ofx([("20260901", "2000.00", "PAYROLL SAMPLE CO", "A1")], "3050.00",
                                                     "20260901", acct_id=check.COPY))
     copy = next(a["id"] for a in call(app, "accounts") if a["name"] == "Copy")
@@ -375,7 +375,7 @@ def _bring_in(service, files, plan):
         add(i)
         check._import(service, name, text)
         if i == 0:
-            call(service, "finish_onboarding", "2026-09")
+            finish_setup(service, "2026-09")
     add(len(files))
 
 

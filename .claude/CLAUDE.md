@@ -156,7 +156,9 @@ All in `Application Files/`:
   the one kept in meta at the last backup, or the file that backup made, whose name is kept
   there too, is in neither backups folder), one complete file each (`VACUUM INTO`, then
   renamed), `prune` (four months; the `-wal`/`-shm` SQLite leaves beside a backup opened in
-  place go with it), `move_old` (the data folder's old `Backups/`).
+  place go with it), `move_old` (the data folder's old `Backups/`), `remove_folder` (a folder a
+  move emptied, tried again while a sync tool holds it, as budget_folder.py does a file; the log
+  says what's still in one it leaves).
   `scripts/tests/test_backups.py` covers it, every way of quitting included.
 - `budget_folder.py`: the budget folder ([ADR 0008](../docs/adr/0008-the-budget-lives-in-a-folder-you-choose.md),
   issue #183; the window's side is #189's, below). `BudgetFolder` saves the working
@@ -922,6 +924,14 @@ Don't undo these without asking:
   each time it's drawn: bound to the shared pop-up the editor was once in, they piled up,
   one more set per opening, so one Return added a category five times, and Return
   stopped working in other pop-ups.
+- **There's always a way to a category of yours** (the maintainer set up 1.5.0 with none and
+  got a blank Budget page: + is only on a row). Setting up can't finish without a shown
+  category in a group of yours: Continue on the categories step stays and says "Add at least
+  one category to continue." under the list, and `finish_onboarding` refuses with the same
+  words. The Budget page with no group of yours (every one deleted, or a budget set up before)
+  shows "No categories yet" with Add a group, made as + on a group makes one (above Debt
+  Payments if there is one). Deleting the last one isn't refused: that empty state is the way
+  back. The category picker with none of yours says "Add your categories on the Budget page."
 - Budgeting is **as each paycheque lands** (Assign money… fills categories up to their
   budgeted amount, in order), not a lump at the start of the month.
 - **Credit cards YNAB-style** (payment categories, paying down a balance), with room for a
