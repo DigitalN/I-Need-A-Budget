@@ -12,7 +12,8 @@ What's where:
   `computer.machine_id`, so a copied data folder makes its own). Settings and logs too.
 - The budget folder keeps `Budget.inab` (the budget, whole), `Backups/` (every computer's,
   backups.py's rules) and `Imported Files/`, and a note from each computer the budget is open on
-  (`.Budget open on <computer>.json`), removed at quit: a heads-up, not a lock.
+  (`.Budget open on <computer>.json`, by its tag: named again when that changes), removed at quit: a
+  heads-up, not a lock.
 
 **Saving** (`_save`): a complete copy of the working copy (`VACUUM INTO`, in Saves/) with what's
 kept about the save written into it (meta `save`: an id, what it counts, which computer saved it,
@@ -77,11 +78,14 @@ The budget folder itself is never made again by the app (only `move_to` makes on
 folder must not be made on the disk it's mounted from.
 
 **Moving in** (`move_to`: the 1.5.0 upgrade, and Settings' Move… later): the budget is saved
-there, the backups and imported files follow, every other budget file in the old folder goes into
-the new folder's Backups/ (nothing is deleted, nothing asked), and the old folder keeps a note that
-it moved (`.Budget moved.json`), so a computer still using it doesn't put the budget back. A folder
-that already has a budget is never written to. **Opening** one (`open_from`, a new computer): this
-computer's budget, unless it's new and empty, goes into that folder's Backups/ first. The same
+there, the backups and imported files follow (backups with no computer's name in theirs, 1.4's, get
+this computer's), every other budget file in the old folder goes into the new folder's Backups/
+(nothing is deleted, nothing asked), and the old folder keeps a note that it moved
+(`.Budget moved.json`), so a computer still using it doesn't put the budget back. A folder that
+already has a budget is never written to, nor one the move empties or inside it (the data folder,
+the backups folder in use, the budget folder's Imported Files): the budget saved there would go with
+the rest. Once Budget.inab has landed, nothing undoes the move. **Opening** one (`open_from`, a new
+computer): this computer's budget, unless it's new and empty, goes into that folder's Backups/ first. The same
 budget opened in another folder (following a move) carries on by the rules, and what reached the
 old folder after the move comes too: budgets into Backups/, backups and imported files.
 
@@ -601,12 +605,17 @@ class BudgetFolder:
     def _new_id(self):
         """A new id for this computer, for a budget it starts (no save yet) or opens from scratch: a
         budget started again never counts as the old one's saves. Its earlier tag is kept, so its
-        backups named by it are still pruned as its own."""
+        backups named by it are still pruned as its own, and its note in the folder, named by its tag
+        too, is named again (`_note_open`: left under the old tag, it would be another computer's, open
+        for good)."""
         self._id = uuid.uuid4().hex
         kept = self._kept_here()
         self._keep_here(id=self._id, count=None, earlier=kept.get("earlier", []))
         if getattr(self.db, "backups_in_budget_folder", False):
             self._name_backups()
+        if self._noted is not None:
+            folder, self._noted = self._noted, None  # written again at the next look if it can't be now
+            _try("Naming this computer's note again", lambda: self._note_open(folder))
 
     def _kept_here(self):
         """What computer.json keeps on this machine (one copied from another machine keeps nothing)."""
@@ -753,11 +762,18 @@ class BudgetFolder:
             _replace(partial, folder / FILE_NAME, self._sleep)
         finally:
             _discard(partial)
-        self._landed(save.id)
-        self._behind = False
-        self._seen[str(folder / FILE_NAME)] = (_stat_key(folder / FILE_NAME), save)
-        self._prune_saves()
         log.info("Saved the budget to %s", folder / FILE_NAME)
+        # It's there: what's left never undoes the save, so a save that raises is one that didn't land (move_to
+        # puts the old folder back only then). A file held just after it landed (Windows: a sync tool, an
+        # antivirus, opening it without letting others read) is read at the next look.
+        try:
+            self._landed(save.id)
+            self._behind = False
+            self._seen[str(folder / FILE_NAME)] = (_stat_key(folder / FILE_NAME), save)
+            self._prune_saves()
+        except (OSError, sqlite3.Error) as e:
+            self._seen.pop(str(folder / FILE_NAME), None)
+            log.info("Couldn't read %s just after saving it: %s", folder / FILE_NAME, e)
         return save
 
     def _replacing(self, folder, save, mine):
@@ -1012,25 +1028,31 @@ class BudgetFolder:
                         "waiting": "The budget in its folder can't be read just now: try again in a moment.",
                         "unreachable": f"The budget folder ({self.folder}) can't be reached. Connect it first, "
                                        "or move the budget anyway if that folder is gone for good."}[kind])
+            old_backups = Path(self.db.backup_dir)
+            # Never a folder the move empties, nor one inside it: the budget saved there would go with the rest
+            # (Documents' I Need A Budget Backups is where the folder dialog opens at the 1.5.0 upgrade).
             if _inside(target, self.data_dir) or _inside(target, self.db.path.parent):
                 raise UserError("That folder is this computer's own data folder: choose another.")
+            if _inside(target, old_backups):
+                raise UserError("That folder is where the budget's backups are kept: choose another.")
+            if old is not None and _inside(target, old / IMPORTED_FILES):
+                raise UserError("That folder is where the budget's imported files are kept: choose another.")
             try:
                 target.mkdir(parents=True, exist_ok=True)
             except OSError as e:
                 raise UserError(f"That folder can't be used: {e.strerror or e}.") from None
-            old_backups = Path(self.db.backup_dir)
             self._announce(target)  # first: a crash from here on relaunches on the new folder
             try:
-                if self._save(target) is None:
+                _remove(target / MOVED_NOTE, self._sleep)  # one an earlier move out of it left: before the save,
+                if self._save(target) is None:            # so a file held after it lands can't stop the move
                     raise UserError(has_a_budget_message(None))
-            except BaseException:
+            except BaseException:  # it didn't land (_save raises only then): the budget stays where it was
                 self._announce(self.folder)
                 raise
-            _remove(target / MOVED_NOTE, self._sleep)  # one an earlier move out of it left
             self._use(target)
             for leftovers in (old_backups, self.db.path.parent / backups.OLD_FOLDER_NAME):
                 _try(f"Moving the backups from {leftovers}",
-                     lambda: backups.move_old(leftovers, target / BACKUPS, self._sleep))
+                     lambda: backups.move_old(leftovers, target / BACKUPS, self._sleep, self.db.backup_tag))
             _try("Moving the imported files",
                  lambda: _move_tree(self.data_dir / IMPORTED_FILES, target / IMPORTED_FILES, self._sleep))
             if old is not None:
@@ -1181,19 +1203,24 @@ class BudgetFolder:
 
     # ── open on another computer ──
 
-    def _note_name(self):
-        return f".Budget open on {self._tag()}.json"
+    def _note_name(self, tag=None):
+        return f".Budget open on {tag or self._tag()}.json"
 
     def _tag(self):
         return computer_tag(self.computer, self.computer_id())
 
     def _note_open(self, folder):
+        """This computer's note in the folder, written at its first look there. Its notes under the tags it
+        had before (another name, an id from before a budget started again) go: left by a session that
+        didn't quit normally, or by a new id (`_new_id`), no computer would ever remove one."""
         if self._noted is not None and _same(self._noted, folder):
             return
         self._since = self._since or self._now().isoformat(timespec="seconds")
         _write_json(folder / self._note_name(), {"computer": self.computer, "since": self._since,
                                                  "app_version": self.app_version}, self._sleep)
         self._noted = folder
+        for tag in getattr(self.db, "backup_earlier_tags", ()):
+            _try("Removing this computer's old note", lambda: _remove(folder / self._note_name(tag), self._sleep))
 
     def others_open(self):
         """The other computers the budget is open on, from their notes in the folder: [{'computer',
@@ -1243,7 +1270,7 @@ class BudgetFolder:
     def _bring_leftovers(self, folder):
         """What waited in this computer's data folder while the budget folder couldn't be reached."""
         _try("Moving the backups that waited", lambda: backups.move_old(
-            self.db.path.parent / backups.OLD_FOLDER_NAME, folder / BACKUPS, self._sleep))
+            self.db.path.parent / backups.OLD_FOLDER_NAME, folder / BACKUPS, self._sleep, self.db.backup_tag))
         _try("Moving the imported files that waited", lambda: _move_tree(
             self.data_dir / IMPORTED_FILES, folder / IMPORTED_FILES, self._sleep))
 
@@ -1252,7 +1279,8 @@ class BudgetFolder:
         hadn't heard of it yet (a save of its own, a copy put away, a file it imported, a backup copied
         in), follows the budget: its backups, then its budgets into Backups/ (`_bring_budgets`: the move
         stands), then its imported files."""
-        _try(f"Moving the backups left in {old}", lambda: backups.move_old(old / BACKUPS, folder / BACKUPS, self._sleep))
+        _try(f"Moving the backups left in {old}", lambda: backups.move_old(
+            old / BACKUPS, folder / BACKUPS, self._sleep, self.db.backup_tag))
         _try(f"Keeping the budgets left in {old}", lambda: self._bring_budgets(old))
         _try(f"Moving the imported files left in {old}", lambda: _move_tree(
             old / IMPORTED_FILES, folder / IMPORTED_FILES, self._sleep))
@@ -1275,9 +1303,12 @@ class BudgetFolder:
             if ".partial" in path.name:  # a copy left half made, or the journal SQLite left beside one
                 _discard(path)
             elif path.suffix == EXTENSION and path.name not in kept:
-                spare.append(path)
-        spare.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-        for path in spare[KEPT_SAVES:]:
+                try:
+                    spare.append((path.stat().st_mtime, path))
+                except OSError:  # gone meanwhile, or held: looked at next time
+                    continue
+        spare.sort(reverse=True)
+        for _, path in spare[KEPT_SAVES:]:
             _discard(path)
 
 

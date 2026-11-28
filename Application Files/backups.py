@@ -52,7 +52,9 @@ With a budget folder, backups from every computer share its `Backups/`: each com
 end with its own name and the start of its id (`db.backup_tag`, budget_folder.computer_tag:
 `budget-2026-11-08-14-32-05 on Office PC 3f2a9c.db`), so two made in the same second never share
 one, even on two computers with the same name. `prune` deletes only this computer's backups, and
-copies left half made that are its own, or a day old.
+copies left half made that are its own, or a day old. Backups moved in with no computer's name in
+theirs (1.4's from Documents, ones made before a budget folder was chosen) are given the name of the
+computer moving them (`move_old`'s `tag`): they're its own to prune.
 """
 
 import calendar
@@ -93,7 +95,7 @@ HELD_WAIT = 0.25
 _STAMP = "%Y-%m-%d-%H-%M-%S"
 _MADE_AT = re.compile(
     r"budget-(?:before-upgrade-v\d+-to-v\d+-|not-kept-)?(\d{4}-\d{2}-\d{2})((?:-\d{2}){3})?(?: \(\d+\))?"
-    r"(?: on [^\\/]+?)?(?: \(\d+\))?\.db")
+    r"(?P<on> on [^\\/]+?)?(?: \(\d+\))?\.db")
 HALF_MADE_AFTER = 24 * 3600  # seconds: another computer's copy left half made this long is dropped
 _HALF_MADE = re.compile(r"budget-(\d{4}-\d{2}-\d{2})\.tmp")  # by the daily backup, until 1.3.1
 
@@ -332,15 +334,19 @@ def _ours_or_old(path, tag):
         return False
 
 
-def move_old(old, new, sleep=time.sleep):
+def move_old(old, new, sleep=time.sleep, tag=None):
     """Moves every file from the old backups folder into `new`, then removes the old folder
-    (`remove_folder`: a sync tool may hold it for a moment once it's empty).
+    (`remove_folder`: a sync tool may hold it for a moment once it's empty). Never into a folder
+    inside the old one: whatever else is in it (a budget folder's Budget.inab) would go too.
     A backup takes along the side files beside it that hold anything (`_holds_something`);
     the others are dropped, like copies left half made. It can stop at any point and run again: a
     file leaves the old folder only once it's complete in the new one, and one already there
-    isn't copied twice. Returns how many moved."""
+    isn't copied twice. `tag`: the computer moving them into a budget folder's Backups/, which
+    every computer backs up into (db.backup_tag): a backup whose name has no computer's (1.4's in
+    Documents, one made before a budget folder was chosen) is named by it as it moves, so it's that
+    computer's to prune. Returns how many moved."""
     old, new = Path(old), Path(new)
-    if not old.is_dir() or (new.exists() and old.samefile(new)):
+    if not old.is_dir() or (new.exists() and old.samefile(new)) or _inside(new, old):
         return 0
     new.mkdir(parents=True, exist_ok=True)
     moved = 0
@@ -353,7 +359,7 @@ def move_old(old, new, sleep=time.sleep):
         if _main_of(path) and not _holds_something(path):
             path.unlink()
             continue
-        target = new / path.name
+        target = new / with_tag(path.name, tag)
         same = target.exists() and filecmp.cmp(path, target, shallow=False)  # moved before, stopped before deleting it here
         if target.exists() and not same:
             target = _free_name(target)
@@ -365,6 +371,22 @@ def move_old(old, new, sleep=time.sleep):
     if why:
         log.warning("Left %s: %s", old, why)
     return moved
+
+
+def with_tag(filename, tag):
+    """A backup's name with a computer's `tag` in it, as `name` makes it (" (2)" stays before it), when
+    it has none; any other name as it is."""
+    match = _MADE_AT.fullmatch(filename)
+    if not tag or not match or match["on"]:
+        return filename
+    return f"{filename[:-len('.db')]}{_on(tag)}.db"
+
+
+def _inside(path, folder):
+    try:
+        return Path(path).resolve().is_relative_to(Path(folder).resolve())
+    except OSError:
+        return False
 
 
 def remove_folder(folder, sleep=time.sleep, tries=HELD_TRIES, wait=HELD_WAIT):
@@ -470,7 +492,8 @@ def at_launch(db, now=None):
     backs up if the budget changed since the newest backup, and deletes the old ones. Each step
     is tried even if one before it failed. Returns the backup made, if any."""
     now = now or datetime.now()
-    _try("Moving the old backups", lambda: move_old(db.path.parent / OLD_FOLDER_NAME, db.backup_dir))
+    _try("Moving the old backups", lambda: move_old(db.path.parent / OLD_FOLDER_NAME, db.backup_dir,
+                                                    tag=getattr(db, "backup_tag", None)))
     made = _try("Backing up at launch", lambda: make(db, now) if changed(db) else None)
     _prune_all(db, now)
     return made
