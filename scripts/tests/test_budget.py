@@ -4,7 +4,7 @@
 import random
 
 from budget import _move_to_payment, average_spending, complete_months_before, compute, usual_spending
-from helpers import CARD_FILE, bank_csv, call, card_csv, categories, txns, write
+from helpers import CARD_FILE, bank_csv, call, card_csv, categories, finish_setup, txns, write
 from util import months_between
 
 FOOD, BILLS, INCOME, CARD_PAY = 1, 2, 3, 4
@@ -255,7 +255,7 @@ def test_catch_up_and_assigning_a_paycheque(app):
     accounts = {a["name"]: a["id"] for a in call(app, "accounts")}
     call(app, "set_balance", accounts["Chequing"], 500000, "2026-10-12")
     call(app, "set_balance", accounts["Tangerine Mastercard"], 12000, "2026-10-12")
-    call(app, "finish_onboarding", "2026-07")
+    finish_setup(app, "2026-07")
     call(app, "save_settings", {"overspending": "this_month"})
 
     view = call(app, "catch_up", "2026-07")
@@ -294,7 +294,7 @@ def test_the_overspending_setting(app):
     call(app, "categorize", txn_ids=[t["id"]], category_id=ids["Food"], recheck_payee=True)
     [acct] = call(app, "accounts")
     call(app, "set_balance", acct["id"], 100000, "2026-10-12")
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     call(app, "set_monthly_budget", ids["Food"], 50000)
 
     food = lambda v: next(c for g in v["groups"] for c in g["categories"] if c["id"] == ids["Food"])
@@ -363,7 +363,7 @@ def test_what_makes_up_spent_adds_up_to_it(app):
     accounts = {a["name"]: a["id"] for a in call(app, "accounts")}
     call(app, "set_balance", accounts["Chequing"], 500000, "2026-10-12")
     call(app, "set_balance", accounts["Tangerine Mastercard"], 10000, "2026-10-12")
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     call(app, "set_assigned", "2026-10", ids["Food"], 10000)
     call(app, "set_assigned", "2026-10", ids["Fun"], 10000)
 
@@ -400,7 +400,7 @@ def test_ready_to_assign_adds_up_to_whats_in_the_bank(app):
         call(app, "categorize", txn_ids=[t["id"]], category_id=cid)
     accounts = {a["name"]: a["id"] for a in call(app, "accounts")}
     assert call(app, "month", "2026-10")["summary"] is None  # no budget yet
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     call(app, "save_settings", {"overspending": "this_month"})  # Rent's overspending is already out of it
     assert call(app, "month", "2026-10")["summary"]["cash"] is None  # Chequing has no balance yet
     call(app, "set_balance", accounts["Chequing"], 300000, "2026-10-12")
@@ -445,7 +445,7 @@ def test_an_inbox_item_counts_in_no_category_until_its_categorized(app):
     assert set(items) == {-499, 5000}
     assert (items[-499]["category_id"], items[-499]["guess"]) == (None, ids["Food"])  # Accept all would use it
     assert (items[5000]["category_id"], items[5000]["guess"]) == (None, None)
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     call(app, "set_balance", {a["name"]: a["id"] for a in call(app, "accounts")}["Chequing"], 100000, "2026-10-12")
 
     def october():
@@ -488,7 +488,7 @@ def test_the_dashboard(app):
         if name:
             call(app, "categorize", txn_ids=[t["id"]], category_id=ids[name])
     call(app, "set_category_hidden", ids["Old"], True)
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     call(app, "set_balance", {a["name"]: a["id"] for a in call(app, "accounts")}["Chequing"], 100000, "2026-10-12")
 
     d = call(app, "dashboard", 6)

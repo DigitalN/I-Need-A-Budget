@@ -16,10 +16,12 @@ import os
 import re
 import shutil
 from collections import Counter
+from contextlib import nullcontext
 from datetime import date, datetime
 from pathlib import Path
 
 import banks
+import budget_folder
 import csvlayout
 import figures
 import importer
@@ -37,6 +39,15 @@ log = logging.getLogger("inab")
 
 EXPOSED = {}
 
+# The budget folder's requests: they don't share the budget with the others (budget_folder.Turns), since
+# they take its lock and may take another computer's save themselves.
+FOLDER_REQUESTS = {"budget_folder", "look_in_budget_folder", "move_budget_folder", "open_budget_folder",
+                   "keep_this_budget", "keep_other_budget", "save_budget_again"}
+# The requests that open the system's file dialog (_choose_files) take their turn only once it's closed. It
+# waits on the window's thread, where a log-off or shutdown backs up and saves, which waits for the requests
+# under way: with a turn held across the dialog, neither could happen while it was open.
+CHOOSING_REQUESTS = {"choose_and_import", "learn_actual_file"}
+
 
 def exposed(fn):
     EXPOSED[fn.__name__] = fn
@@ -45,6 +56,8 @@ def exposed(fn):
 
 # What a group made by hand starts with, to rename (numbered if it's taken).
 NEW_CATEGORY_NAME = "New Spending Category"
+# Why setting up can't finish without one (finish_onboarding; onboarding's Continue says it too).
+NEED_A_CATEGORY = "Add at least one category to continue."
 
 STARTER_CATEGORIES = [
     ("Bills", ["Rent / Mortgage", "Utilities", "Phone & Internet", "Insurance", "Subscriptions"]),
@@ -107,6 +120,13 @@ def _date(value):
         raise UserError("That isn't a date: use year-month-day, like 2026-10-05.") from None
 
 
+def _folder_path(value):
+    """A folder from the window (its folder dialog's), or a UserError."""
+    if not (isinstance(value, str) and value.strip() and Path(value.strip()).expanduser().is_absolute()):
+        raise UserError("That isn't a folder: choose one.")
+    return Path(value.strip()).expanduser()
+
+
 def _rows(cursor):
     return [dict(r) for r in cursor]
 
@@ -126,11 +146,19 @@ def _existing(c, table, row_id, columns="id"):
 
 
 class BudgetService:
-    def __init__(self, db, settings, data_dir, hooks=None):
+    def __init__(self, db, settings, data_dir, hooks=None, computer_name=None):
+        """`computer_name`: this computer's name in saves and notes in the budget folder, a string (by
+        default the system's: budget_folder.this_computer), not main.py's computer.this()."""
         self.db = db
         self.settings = settings
         self.data_dir = Path(data_dir)
         self.hooks = hooks or {}          # window features: choose_files, reveal, updates, app_info
+        self.turns = budget_folder.Turns()  # requests share the budget; taking another computer's save waits for them
+        # The budget folder is written to settings.json before anything is done in a new one (on_folder): a
+        # crash part way through Move… or Open… relaunches on the folder being moved to or opened.
+        self.folder = budget_folder.BudgetFolder(db, self.data_dir, settings.get()["budget_folder"] or None,
+                                                 computer_name=computer_name, app_version=self._app_info().get("version"),
+                                                 turns=self.turns, on_folder=self._keep_folder)
         self._seen_files = {}             # Downloads watcher: path → (mtime, size) already looked at
         self._file_status = {}            # path → ((mtime, size), what it needs or None): see _needs()
         self._status_round = 0            # bumped whenever _file_status is cleared: a need worked out before isn't kept
@@ -144,10 +172,17 @@ class BudgetService:
         it made, so the Undo in its toast reverses exactly that step; None when it made none (it
         changed nothing, it was an undo, or an import cleared undo), so its toast has no Undo (issue
         #139: the step ⌘Z would undo next was then something else you did). A read, or a change
-        that isn't an undo step (a note saved as it's typed), has no `step`."""
+        that isn't an undo step (a note saved as it's typed), has no `step`. Every request but the
+        budget folder's shares the budget (self.turns): another computer's save is never taken between
+        one's read and its write. The file dialog's take their turn themselves, once it's closed
+        (CHOOSING_REQUESTS)."""
         fn = EXPOSED.get(name)
         if fn is None:
             return {"ok": False, "error": f"Unknown request: {name}"}
+        with nullcontext() if name in FOLDER_REQUESTS or name in CHOOSING_REQUESTS else self.turns.shared():
+            return self._run(name, fn, args)
+
+    def _run(self, name, fn, args):
         try:
             self.db.begin_request()
             if isinstance(args, dict):
@@ -178,11 +213,8 @@ class BudgetService:
 
     @exposed
     def bootstrap(self):
-        with self.db.read() as c:
-            onboarded = self.db.get_meta("onboarded") == "1"
-            has_categories = c.execute("SELECT COUNT(*) FROM categories WHERE debt_account_id IS NULL").fetchone()[0]
         return {
-            "onboarded": onboarded, "has_categories": bool(has_categories),
+            "onboarded": self.db.get_meta("onboarded") == "1",
             "today": self.today(), "current_month": self.current_month(), "budget_start": self.budget_start(),
             "settings": self.get_settings(), "app": self._app_info(), "counts": self.counts(),
             "undo": self.db.undo_label(),
@@ -218,17 +250,21 @@ class BudgetService:
     # ── files ──
 
     def _archive(self, path):
-        """Moves an imported file out of Downloads into the app's Imported Files folder."""
+        """Moves an imported file out of Downloads into Imported Files: the budget folder's, or this
+        data folder's while there's none or it can't be reached (budget_folder.imports_dir)."""
         path = Path(path)
-        folder = self.data_dir / "Imported Files" / datetime.now().strftime("%Y-%m")
-        folder.mkdir(parents=True, exist_ok=True)
-        target = folder / f"{datetime.now().strftime('%Y-%m-%d %H%M%S')} {path.name}"
-        try:
-            shutil.move(str(path), str(target))
-            return str(target)
-        except OSError as e:
-            log.warning("Couldn't move %s to %s: %s", path, target, e)
-            return None
+        places = list(dict.fromkeys([self.folder.imports_dir(), self.data_dir / budget_folder.IMPORTED_FILES]))
+        for i, imported in enumerate(places):
+            folder = imported / datetime.now().strftime("%Y-%m")
+            target = folder / f"{datetime.now().strftime('%Y-%m-%d %H%M%S')} {path.name}"
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(path), str(target))
+                return str(target)
+            except OSError as e:
+                log.warning("Couldn't move %s to %s: %s", path, target, e)
+                if not path.exists() or i == len(places) - 1:
+                    return None
 
     def _describe_file(self, path):
         path = Path(path)
@@ -588,12 +624,12 @@ class BudgetService:
         return currency
 
     def _kept_file(self, imp):
-        """The file an import read, kept in Imported Files (where it was moved, or the same place in this data
-        folder), or None: one dropped from another folder was never kept, and one changed since isn't it."""
+        """The file an import read, kept in Imported Files (where it was moved, or the same place in the budget
+        folder, from any computer, or in this data folder), or None: one dropped from another folder was never
+        kept, and one changed since isn't it."""
         if not imp["archived_path"]:
             return None
-        kept = Path(imp["archived_path"])
-        for path in (kept, self.data_dir / "Imported Files" / kept.parent.name / kept.name):
+        for path in self.folder.kept_places(imp["archived_path"]):
             try:
                 if path.is_file() and importer.sha256_of(path) == imp["sha256"]:
                     return path
@@ -611,7 +647,11 @@ class BudgetService:
     def watch_downloads(self):
         """Called every few seconds by the watcher: imports new bank files from Downloads
         (a CSV that needs setting up waits in the Inbox instead). Returns what
-        import_files() did, or None if there was nothing new."""
+        import_files() did, or None if there was nothing new. It shares the budget as a request does."""
+        with self.turns.shared():
+            return self._watch_downloads()
+
+    def _watch_downloads(self):
         s = self.settings.get()
         if not s["auto_import"] or self.db.get_meta("onboarded") != "1":
             return None
@@ -660,11 +700,19 @@ class BudgetService:
 
     @exposed
     def choose_and_import(self):
-        chooser = self.hooks.get("choose_files")
-        paths = chooser() if chooser else []
+        """Onboarding's Choose…: the files chosen in the system's file dialog are imported, and moved into
+        Imported Files."""
+        paths = self._choose_files()
         if not paths:
             return None
-        return self.import_files(paths, archive=True)
+        with self.turns.shared():
+            return self.import_files(paths, archive=True)
+
+    def _choose_files(self):
+        """The files chosen in the system's file dialog (main.py's choose_files hook; none in the preview), never
+        while sharing the budget: only from CHOOSING_REQUESTS, which take their turn once it's closed."""
+        chooser = self.hooks.get("choose_files")
+        return list(chooser() or []) if chooser else []
 
     # ── CSVs that need setting up ──
 
@@ -1120,8 +1168,10 @@ class BudgetService:
 
     @exposed
     def use_starter_categories(self):
+        """Onboarding offers it while no group is yours. The app's own categories don't count: an
+        imported file's interest makes Income, a fee Interest & Fees, before this step."""
         with self.db.write("Add starter categories") as c:
-            if c.execute("SELECT COUNT(*) FROM categories WHERE debt_account_id IS NULL").fetchone()[0]:
+            if c.execute("SELECT 1 FROM category_groups WHERE role = 'normal'").fetchone():
                 return self.categories()
             for i, (group, names) in enumerate(STARTER_CATEGORIES):
                 gid = c.execute("INSERT INTO category_groups (name, sort) VALUES (?, ?)", (group, i + 1)).lastrowid
@@ -1136,7 +1186,13 @@ class BudgetService:
         """Not an undo step, and it leaves the steps before it: ⌘Z on the Dashboard can still undo
         the last thing done while setting up. The accounts made so far are onboarding's (meta
         `last_onboarding_account`, the newest of them): one added after the budget was set up can be
-        new rather than missing its history (Figures.coverage, issue #83)."""
+        new rather than missing its history (Figures.coverage, issue #83). Refused until a group of
+        yours holds a category you can use: the Budget page's + is only on a row, so a budget with
+        none had no way to make one."""
+        with self.db.read() as c:
+            if not c.execute("SELECT 1 FROM categories c JOIN category_groups g ON g.id = c.group_id "
+                             "WHERE g.role = 'normal' AND c.hidden = 0").fetchone():
+                raise UserError(NEED_A_CATEGORY)
         self._set_budget_start(start_month)
         with self.db.write(keep_undo=True) as c:
             ledger.income_category(c)
@@ -2230,8 +2286,178 @@ class BudgetService:
         if budget:
             with self.db.write(keep_undo=True) as c:
                 save_budget_settings(c, budget)
-        self.settings.update({k: v for k, v in changes.items() if k not in BUDGET_DEFAULTS})
+        # The budget folder changes only by moving the budget or opening one (move_budget_folder, open_budget_folder).
+        self.settings.update({k: v for k, v in changes.items() if k not in BUDGET_DEFAULTS and k != "budget_folder"})
         return self.get_settings()
+
+    # ── the budget folder (budget_folder.py, docs/adr/0008) ──
+
+    @exposed
+    def budget_folder(self):
+        """Where the budget is kept and how it stands (budget_folder.BudgetFolder.state)."""
+        return self.folder.state()
+
+    @exposed
+    def look_in_budget_folder(self, path):
+        """What's in a folder someone chose, before moving the budget there or opening it: {'budget': who saved
+        the budget in it and when, or None; 'moved': who moved one away from it, or None; 'synced_by': the sync
+        tool that keeps it ("OneDrive"), or None when only this computer has it, as far as the app can tell}."""
+        path = _folder_path(path)
+        return {**self.folder.look_in(path), "synced_by": budget_folder.synced_by(path, self._sync_folders())}
+
+    @exposed
+    def budget_folder_places(self):
+        """Where the window suggests a budget folder, best first: I Need A Budget in each folder a sync tool
+        keeps on this computer, [{'tool': "OneDrive", 'folder': …}] (computer.sync_folders), never the one the
+        budget is in now (Move…). Empty when there are none: setting up then suggests app_info's
+        suggested_folder."""
+        found = self._sync_folders()
+        log.info("Sync folders on this computer: %s", ", ".join(f.tool for f in found) or "none")
+        return [{"tool": f.tool, "folder": str(f.place)} for f in budget_folder.places(found, self.folder.folder)]
+
+    def _sync_folders(self):
+        """The folders this computer's sync tools keep (main.py's hook: computer.sync_folders, or made-up
+        ones), or none: without the hook (the tests) nothing is looked for."""
+        found = self.hooks.get("sync_folders")
+        try:
+            return list(found()) if found else []
+        except Exception:
+            log.warning("Couldn't look for the folders sync tools keep", exc_info=True)
+            return []
+
+    @exposed
+    def move_budget_folder(self, path, old_folder_gone=False):
+        """Puts this computer's budget into the folder at `path` (the first time, and Move… later), with its
+        backups and imported files. Refuses a folder that already has a budget, and leaves a budget folder
+        that can't be reached only with `old_folder_gone` (the person says it's gone for good)."""
+        path = _folder_path(path)
+        state = self.folder.move_to(path, old_folder_gone=old_folder_gone is True)
+        self.settings.update({"budget_folder": str(self.folder.folder)})
+        return state
+
+    @exposed
+    def open_budget_folder(self, path):
+        """Opens the budget in the folder at `path` on this computer."""
+        path = _folder_path(path)
+        state = self.folder.open_from(path)
+        self.settings.update({"budget_folder": str(self.folder.folder)})
+        self._took_another_budget()
+        return state
+
+    @exposed
+    def keep_this_budget(self):
+        """Changed on two computers: keeps this computer's budget; the other goes into Backups. For an older
+        budget put back in the folder (state 'older'): Keep the newer one."""
+        return self.folder.keep_this()
+
+    @exposed
+    def keep_other_budget(self):
+        """Changed on two computers: keeps the other computer's budget; this computer's goes into Backups. For
+        an older budget put back in the folder (state 'older'): Use it."""
+        state = self.folder.keep_other()
+        self._took_another_budget()
+        return state
+
+    @exposed
+    def save_budget_again(self):
+        """The budget's file is gone from its folder (state 'missing'): saves this computer's budget there again."""
+        return self.folder.save_again()
+
+    def watch_budget_folder(self):
+        """The budget folder watcher's round (main.py, every few seconds): the state, with 'took' when another
+        computer's save replaced the budget, so the window draws it again. Never from inside a request: a take
+        waits for the requests under way (self.turns)."""
+        state = self.folder.check()
+        if state.get("took"):
+            self._took_another_budget()
+        return state
+
+    def budget_folder_at_launch(self):
+        """At launch, before the window opens: backups.at_launch, then another computer's newer save is taken,
+        or what a session that didn't quit normally changed is saved."""
+        state = self.folder.at_launch()
+        if state.get("took"):
+            self._took_another_budget()
+        return state
+
+    def budget_folder_at_quit(self):
+        """At every quit, instead of backups.at_quit: a backup if needed, then a save if needed."""
+        self.folder.at_quit()
+
+    def _keep_folder(self, folder):
+        self.settings.update({"budget_folder": str(folder) if folder else ""})
+
+    def _took_another_budget(self):
+        """The budget was replaced by another computer's: what was worked out about files in Downloads goes."""
+        self._file_status.clear()
+        self._status_round += 1
+
+    # ── the budget folder in the window (issue #189) ──
+
+    def budget_folder_look(self, at_launch=False, now=False):
+        """One look at the budget folder for the window, never from inside a request (a take waits for them):
+        at launch, before the window opens (budget_folder_at_launch); every few seconds from main.py's watcher
+        (watch_budget_folder); or `now`, saving straight away whether or not changes have stopped (as the app
+        quits, so the window can ask first when the budget can't be saved). When it asks (`older` or
+        `two_computers`, budget_folder.py's rule 4), what each side changed is worked out for the window's
+        question (budget_folder_question). Returns the state, with 'took' when another computer's budget
+        replaced this one's."""
+        if at_launch:
+            state = self.budget_folder_at_launch()
+        elif now:
+            state = self.folder.check(wait=False)
+            if state.get("took"):
+                self._took_another_budget()
+        else:
+            state = self.watch_budget_folder()
+        return self._what_each_changed(state)
+
+    @staticmethod
+    def _question_key(state):
+        """Which question a state asks: the same one while it's the same other save."""
+        return state.get("state"), tuple(sorted((state.get("other") or {}).items()))
+
+    def _what_each_changed(self, state):
+        """A question asked (`older`: the budget in the folder is older than this one; `two_computers`: this
+        budget changed on two computers): what each side changed since what both started from (changes.compare),
+        worked out once per other save and kept for budget_folder_question. Only for the window: it decides
+        nothing (budget_folder.py's rules are the only ones), and a side with nothing to show is still asked
+        about."""
+        import changes
+
+        if state.get("state") not in ("two_computers", "older"):
+            self._folder_question = None
+            return state
+        key = self._question_key(state)
+        known = getattr(self, "_folder_question", None)
+        if known and known["key"] == key:
+            return state
+        found = self.folder.two_computers()
+        if found is None:
+            return state
+        sides = None
+        if found["can_show_changes"]:
+            try:
+                sides = changes.compare(found["started_from"], found["this"], found["other"])
+            except Exception:
+                log.warning("Couldn't work out what each side changed", exc_info=True)
+        self._folder_question = {"key": key, "state": state["state"], "other": found["other_save"],
+                                 "can_show_changes": sides is not None,
+                                 "this": sides and sides["this"], "theirs": sides and sides["other"]}
+        return state
+
+    @exposed
+    def budget_folder_question(self):
+        """What the window asks, "The budget in the folder is older than this one" (`older`) or "This budget
+        changed on two computers" (`two_computers`), answered Use it (keep_other_budget) or Keep this
+        (keep_this_budget): {'state', 'other' (who saved the one in the folder, when), 'can_show_changes',
+        'this' and 'theirs' (what each side changed, changes.compare's sides; None when what both started from
+        is gone)}. None while it isn't worked out yet (the next look does it, and tells the window) or there's
+        nothing to ask. Never looks in the folder itself, so it can share the budget like any request."""
+        question = getattr(self, "_folder_question", None)
+        if not question or question["key"] != self._question_key(self.folder.state()):
+            return None
+        return {k: v for k, v in question.items() if k != "key"}
 
     @exposed
     def app_info(self):
@@ -2248,11 +2474,13 @@ class BudgetService:
 
     @exposed
     def learn_actual_file(self):
-        chooser = self.hooks.get("choose_files")
-        paths = chooser() if chooser else []
+        """Settings' Learn from Actual: the files chosen in the system's file dialog are learnt from (a bank file
+        is imported), and left where they are."""
+        paths = self._choose_files()
         if not paths:
             return None
-        return self.import_files(paths, archive=False)
+        with self.turns.shared():
+            return self.import_files(paths, archive=False)
 
 
 def _sha_or_none(path):

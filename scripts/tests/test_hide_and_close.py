@@ -3,7 +3,7 @@
 deleting one sent its transactions back to the inbox, took its assigned money out of
 every month, and sent its transfers' other halves to the inbox."""
 
-from helpers import CARD_FILE, bank_csv, call, card_csv, categories, txns, write
+from helpers import CARD_FILE, bank_csv, call, card_csv, categories, finish_setup, txns, write
 from test_importer import ofx_file
 
 CATS = {"Bills": ["Utilities", "Subscriptions"], "Everyday": ["Food", "Household", "Typo"]}
@@ -85,7 +85,7 @@ def test_an_example_learnt_from_actual_counts_as_used(app):
 
 def test_the_apps_own_categories_cant_be_deleted(app):
     call(app, "add_account", name="Sample Card", kind="credit_card")
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     own = {c["name"]: c for g in call(app, "categories") for c in g["categories"]
            if c["name"] in ("Income", "Interest & Fees")}
     assert len(own) == 2 and all(c["used"] for c in own.values())

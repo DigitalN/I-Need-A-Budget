@@ -4,7 +4,7 @@
 import pytest
 
 import db
-from helpers import call, write
+from helpers import call, finish_setup, write
 
 
 def ofx(rows, balance, as_of, acct_id="000111222333", org="SAMPLE CU"):
@@ -20,7 +20,7 @@ def _first_file(app):
     first = write(app.test_downloads, "chequing-1.ofx", ofx([("20260901", "2000.00", "PAYROLL SAMPLE CO", "A1")],
                                                             "3000.00", "20260915"))
     call(app, "import_files", [str(first)])
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
 
 
 def _second_file(app):
@@ -129,7 +129,7 @@ SHARED = [("20260912", "-40.00", "SAMPLE CAFE CALGARY AB", "S1")]
 def _two_files(app):
     """Chequing's Sep 1–20 file and its Sep 10–30 file both have the $40.00 café charge on Sep 12 (the issue's case)."""
     check._import(app, "a.ofx", check.ofx(check.SEPTEMBER + SHARED, "2910.00", "20260920", start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     check._import(app, "b.ofx", check.ofx(SHARED + check.MISSING, "2610.00", "20260930", start="20260910"))
 
 
@@ -165,7 +165,7 @@ def _replay(folder, files):
     for i, (name, text) in enumerate(files):
         check._import(service, name, text)
         if i == 0:
-            call(service, "finish_onboarding", "2026-09")
+            finish_setup(service, "2026-09")
     return service
 
 
@@ -224,7 +224,7 @@ def test_undoing_it_puts_back_exactly_what_was_there(app):
 def test_the_same_file_imported_twice_nothing_goes_and_the_other_takes_them_in_its_new_figure(app):
     text = check.ofx(check.SEPTEMBER + SHARED, "2910.00", "20260920", start="20260901")
     check._import(app, "a.ofx", text)
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     check._import(app, "a.ofx", text)  # dropped again
     first, second = sorted(i["id"] for i in call(app, "imports"))
     assert {i["id"]: i["rows_new"] for i in call(app, "imports")} == {first: 3, second: 0}  # its Remove is off
@@ -239,7 +239,7 @@ def test_a_balance_a_later_file_also_set_stays(app, tmp_path):
     never come in."""
     text = check.ofx(check.SEPTEMBER + SHARED, "2910.00", "20260920", start="20260901")
     check._import(app, "a.ofx", text)
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     check._import(app, "a.ofx", text)
     first = min(i["id"] for i in call(app, "imports"))
     call(app, "undo_import", first)
@@ -253,7 +253,7 @@ def test_a_balance_a_later_download_the_same_day_also_set_stays(app, tmp_path):
     for i, (name, text) in enumerate(files):
         check._import(app, name, text)
         if i == 0:
-            call(app, "finish_onboarding", "2026-09")
+            finish_setup(app, "2026-09")
     _remove(app, "a.ofx")
     [account] = call(app, "accounts")
     assert (account["anchor_date"], account["anchor_balance"]) == ("2026-09-20", 291000)
@@ -303,7 +303,7 @@ def _csv_then_quicken(app):
     check._import(app, "Chequing.CSV", bank_csv([("09/28/2026", "SAMPLE BAKERY", "SAMPLE BAKERY", "-12.00"),
                                                  ("09/29/2026", "SAMPLE GROCER", "SAMPLE GROCER", "-61.20"),
                                                  ("09/30/2026", "SAMPLE CAFE", "SAMPLE CAFE", "-40.00")]))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     check._import(app, "Chequing.QFX", qfx([("20260929", "-61.20", "SAMPLE GROCER CALGARY AB", "Q1"),
                                             ("20261001", "-40.00", "SAMPLE CAFE CALGARY AB", "Q2"),
                                             ("20261002", "-25.00", "SAMPLE HARDWARE CALGARY AB", "Q3")],
@@ -336,7 +336,7 @@ def test_a_row_the_bank_changed_between_downloads_takes_the_remaining_files_date
     """Matched by the bank's own ID: posted two days after the first download had it."""
     check._import(app, "a.ofx", check.ofx([("20260912", "-40.00", "SAMPLE CAFE", "S1")], "960.00", "20260912",
                                           start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     check._import(app, "b.ofx", check.ofx([("20260914", "-40.00", "SAMPLE CAFE CALGARY AB", "S1")], "960.00", "20260920",
                                           start="20260910"))
     assert len(_of(app, -4000)) == 1
@@ -347,7 +347,7 @@ def test_a_row_the_bank_changed_between_downloads_takes_the_remaining_files_date
 def test_two_identical_rows_as_many_stay_as_the_remaining_file_has(app):
     coffee = ("20260912", "-4.00", "SAMPLE COFFEE CALGARY AB")
     check._import(app, "a.ofx", check.ofx([(*coffee, "C1"), (*coffee, "C2")], "992.00", "20260912", start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     check._import(app, "b.ofx", check.ofx([(*coffee, "C1")], "992.00", "20260920", start="20260912"))
     out = _remove(app, "a.ofx")
     assert (out["removed"], out["stayed"]) == (1, 1)
@@ -362,7 +362,7 @@ def test_two_identical_rows_one_the_bank_redated_both_stay(app):
     coffee = ("-4.00", "SAMPLE COFFEE CALGARY AB")
     check._import(app, "a.ofx", check.ofx([("20260912", *coffee, "C1"), ("20260912", *coffee, "C2")], "992.00",
                                           "20260912", start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     check._import(app, "b.ofx", check.ofx([("20260914", "-4.00", "SAMPLE COFFEE CALGARY", "C1"),
                                            ("20260912", *coffee, "C2")], "992.00", "20260920", start="20260912"))
     out = _remove(app, "a.ofx")
@@ -377,7 +377,7 @@ def test_what_stays_goes_under_the_earliest_file_that_has_it(app):
     coffee = ("-4.00", "SAMPLE COFFEE CALGARY AB")
     both = [("20260912", *coffee, "C1"), ("20260912", *coffee, "C2")]
     check._import(app, "a.ofx", check.ofx(both, "992.00", "20260912", start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     check._import(app, "b.ofx", check.ofx([("20260914", "-4.00", "SAMPLE COFFEE CALGARY", "C1"),
                                            ("20260912", *coffee, "C2")], "992.00", "20260920", start="20260912"))
     check._import(app, "c.ofx", check.ofx(both + [("20260925", "-10.00", "SAMPLE BAKERY", "C3")], "982.00", "20260925",
@@ -393,7 +393,7 @@ def test_a_second_purchase_that_looks_like_a_row_the_bank_redated_is_its_own(app
     the first coffee, lost, and waited as a -$4.00 balance adjustment instead)."""
     check._import(app, "a.ofx", check.ofx([("20260912", "-4.00", "SAMPLE COFFEE CALGARY AB", "C1")], "996.00", "20260912",
                                           start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     out = check._import(app, "b.ofx", check.ofx([("20260914", "-4.00", "SAMPLE COFFEE CALGARY", "C1"),
                                                  ("20260912", "-4.00", "SAMPLE COFFEE CALGARY AB", "C2")],
                                                 "992.00", "20260920", start="20260912"))
@@ -410,7 +410,7 @@ def test_a_file_with_only_the_second_of_two_identical_rows_has_that_one(app):
     coffee = ("-4.00", "SAMPLE COFFEE CALGARY AB")
     check._import(app, "a.ofx", check.ofx([("20260912", *coffee, "C1"), ("20260912", *coffee, "C2")], "992.00",
                                           "20260912", start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     check._import(app, "b.ofx", check.ofx([("20260912", *coffee, "C2")], "992.00", "20260912", start="20260905"))
     check._import(app, "c.ofx", check.ofx([("20260914", "-4.00", "SAMPLE COFFEE CALGARY", "C1"),
                                            ("20260912", *coffee, "C2")], "992.00", "20260916", start="20260910"))
@@ -425,7 +425,7 @@ def test_a_bank_that_numbers_rows_afresh_never_swaps_two_different_transactions(
     check._import(app, "a.ofx", check.ofx([("20260910", "-4.00", "SAMPLE COFFEE CALGARY AB", "1"),
                                            ("20260912", "-4.00", "SAMPLE COFFEE CALGARY AB", "2")], "992.00", "20260912",
                                           start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     check._import(app, "b.ofx", check.ofx([("20260912", "-4.00", "SAMPLE COFFEE CALGARY AB", "1")], "992.00", "20260912",
                                           start="20260911"))
     with app.db.read() as c:
@@ -438,7 +438,7 @@ def test_two_rows_with_no_bank_id_to_tell_them_apart_stay_as_before(app):
     """Without a bank ID, a row the account already has stays the one transaction: nothing new is added."""
     check._import(app, "a.ofx", check.ofx([("20260912", "-4.00", "SAMPLE COFFEE CALGARY AB", "C1")], "996.00", "20260912",
                                           start="20260901"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     text = check.ofx([("20260914", "-4.00", "SAMPLE COFFEE CALGARY", "C1"),
                       ("20260912", "-4.00", "SAMPLE COFFEE CALGARY AB", "X")], "996.00", "20260920", start="20260912")
     out = check._import(app, "b.ofx", text.replace("<FITID>X", ""))
@@ -460,7 +460,7 @@ def test_a_file_before_the_one_the_check_starts_from(app, tmp_path):
     for i, (name, text) in enumerate(files):
         check._import(app, name, text)
         if i == 0:
-            call(app, "finish_onboarding", "2026-09")
+            finish_setup(app, "2026-09")
     csv = next(i["id"] for i in call(app, "imports") if i["filename"] == "Chequing.CSV")
     out = call(app, "undo_import", csv)
     assert (out["removed"], out["stayed"]) == (1, 1)  # the pay goes; the café charge stays
@@ -473,7 +473,7 @@ def test_one_you_added_by_hand_that_another_file_has_stays(app):
     ids = categories(app, {"Everyday": ["Food"]})
     check._import(app, "a.ofx", check.ofx([("20261001", "2000.00", "PAYROLL SAMPLE CO", "C1")], "2000.00", "20261001",
                                           start="20261001"))
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     account = call(app, "accounts")[0]["id"]
     mine = call(app, "add_transaction", account, "2026-10-04", "Sample Grocer", -8000, ids["Food"], "for the party")["id"]
     grocer = [("20261006", "-80.00", "SAMPLE GROCER CALGARY AB", "C2")]
@@ -488,7 +488,7 @@ def test_one_you_added_by_hand_that_another_file_has_stays(app):
 def test_after_merge_into_removing_the_accounts_own_file_keeps_what_the_copy_had(app):
     """The copy's file counts as having the transactions it shared with the account."""
     check._import(app, "chequing-1.ofx", check.ofx(check.SEPTEMBER, "3000.00", "20260915"))
-    call(app, "finish_onboarding", "2026-09")
+    finish_setup(app, "2026-09")
     check._new_account(app, "copy.ofx", check.ofx(check.SEPTEMBER + check.MISSING, "2700.00", "20260930",
                                                   acct_id=check.COPY, start="20260901"))
     check._merge(app, "Copy", "SAMPLE CU Chequing")
@@ -610,7 +610,7 @@ def _removed_text(result):
     page = "\n".join(re.search(rf"^{p}", PAGE, re.S | re.M).group(0) for p in (
         r"const plural = [^\n]*$", r"const removedText = [^\n]*$"))
     script = page + f"\nprocess.stdout.write(JSON.stringify(removedText({json.dumps(result)})));"
-    return json.loads(subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout)
+    return json.loads(subprocess.run([node, "-e", script], capture_output=True, encoding="utf-8", check=True).stdout)
 
 
 def test_remove_imports_question_and_message_say_what_stays():
@@ -688,7 +688,7 @@ def test_removing_any_file_is_as_if_it_had_never_come_in(app, tmp_path, seed):
     for i, (name, text) in enumerate(files):
         check._import(app, name, text)
         if i == 0:
-            call(app, "finish_onboarding", "2026-09")
+            finish_setup(app, "2026-09")
     waiting = [t["id"] for t in call(app, "inbox")["items"] if t["payee_name"] != "Balance adjustment"]
     for txn_id in rng.sample(waiting, len(waiting) // 3):
         call(app, "categorize", [txn_id], food)
@@ -753,7 +753,7 @@ def _fresh(folder, files, skip, number, card):
             check._import(app, f"file-{j}.ofx", text)
         else:
             check._new_account(app, f"file-{j}.ofx", text, f"Account {number[-4:]}")
-            call(app, "finish_onboarding", "2026-09")
+            finish_setup(app, "2026-09")
     return app
 
 
@@ -786,7 +786,7 @@ def _play(folder, actions, card, number, skip=()):
                 assert not check._import(app, f"file-{act[1]}.ofx", text).get("needs")
             else:
                 check._new_account(app, f"file-{act[1]}.ofx", text, "Account")
-                call(app, "finish_onboarding", "2026-09")
+                finish_setup(app, "2026-09")
                 made = True
         elif not made:
             return None
@@ -830,7 +830,7 @@ def test_removing_two_files_with_balances_you_typed_between_them_is_as_if_they_h
             call(app, "set_balance", account_id=a["id"], cents=abs(act[1]), date=day, in_favour=bool(card and act[1] > 0))
         elif not call(app, "accounts"):
             check._new_account(app, f"file-{act[1]}.ofx", check._download(card, number, *act[2]), "Account")
-            call(app, "finish_onboarding", "2026-09")
+            finish_setup(app, "2026-09")
         else:
             check._import(app, f"file-{act[1]}.ofx", check._download(card, number, *act[2]))
         actions.append(act)

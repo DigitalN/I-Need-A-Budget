@@ -5,7 +5,7 @@ wrong" (issue #118). Made-up data only."""
 import re
 from pathlib import Path
 
-from helpers import call, categories
+from helpers import call, categories, finish_setup
 
 APP = Path(__file__).resolve().parents[2] / "Application Files"
 
@@ -14,7 +14,7 @@ def _setup(app):
     ids = categories(app, {"Everyday": ["Food", "Fun Money"]})
     card = call(app, "add_account", "Sample Visa", "credit_card", 0, "2026-09-30")
     call(app, "add_account", "Chequing", "chequing", 100000, "2026-09-30")
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     charge = call(app, "add_transaction", card, "2026-10-05", "SAMPLE ARCADE", -4000)["id"]
     return ids, card, charge
 

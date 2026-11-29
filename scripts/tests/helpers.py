@@ -56,5 +56,36 @@ def categories(service, groups):
     return {c["name"]: c["id"] for g in call(service, "categories") for c in g["categories"]}
 
 
+def finish_setup(service, start_month):
+    """Onboarding's Start budgeting. It needs a category of yours (service.finish_onboarding), so
+    a test that made none gets one first, the way onboarding's list makes a group: "Spending",
+    with its "New Spending Category"."""
+    if not any(g["role"] == "normal" and any(not c["hidden"] for c in g["categories"])
+               for g in call(service, "categories")):
+        call(service, "add_group", "Spending", None, True)
+    return call(service, "finish_onboarding", start_month)
+
+
 def txns(service, **filters):
     return call(service, "transactions", filters)["items"]
+
+
+def held_folders(monkeypatch, tries, *folders):
+    """os.rmdir refused `tries` times for each of `folders`, or for good with None, as on Windows
+    while OneDrive or an antivirus still has open a folder it saw emptied. Returns the tries left."""
+    import os
+    from pathlib import Path
+
+    real_rmdir, left = os.rmdir, {Path(folder): tries for folder in folders}
+
+    def held(path, *args, **kwargs):
+        path = Path(path)
+        if path in left and left[path] != 0:
+            if left[path] is not None:
+                left[path] -= 1
+            raise PermissionError(13, "The process cannot access the file because it is being used by "
+                                      "another process", str(path))
+        return real_rmdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rmdir", held)
+    return left

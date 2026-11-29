@@ -349,7 +349,7 @@ def test_amount_boxes_do_math():
     ]
     script = (source + f"\nconsole.log(JSON.stringify({json.dumps(cases)}.map(([text, base]) => "
               "parseMoney(text, base === null ? undefined : base)).map(v => Number.isNaN(v) ? 'NaN' : v)));")
-    got = json.loads(subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout)
+    got = json.loads(subprocess.run([node, "-e", script], capture_output=True, encoding="utf-8", check=True).stdout)
     assert [(text, base, value) for (text, base, _), value in zip(cases, got)] == cases
 
 
@@ -373,7 +373,7 @@ def _run_node(script):
     node = shutil.which("node")
     if not node:
         pytest.skip("needs Node")
-    return json.loads(subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout)
+    return json.loads(subprocess.run([node, "-e", script], capture_output=True, encoding="utf-8", check=True).stdout)
 
 
 def test_a_negative_assigned_amount_is_an_amount_until_you_type():
@@ -465,7 +465,43 @@ def test_categories_are_edited_on_the_budget_page():
     assert ".btable .tool { opacity: 0; transition: opacity .5s ease;" in PAGE  # fading over 0.5 s
     assert "nearTools" not in PAGE  # no reach around the pointer: too busy
     assert "beginDrag(e, { root: () => $('.btable'), redraw: renderBudget })" in PAGE
-    assert "bindCategoryEditor($('#ob-cats'))" in PAGE and "body.dataset.bound" not in PAGE
+    assert "bindCategoryEditor($('#ob-cats'), " in PAGE and "body.dataset.bound" not in PAGE
+
+
+def test_no_category_of_yours_always_has_a_way_forward():
+    """+ is only on a Budget page row, so a budget with no group of yours had no way to make one
+    (the maintainer set up 1.5.0 with none: a blank page). Onboarding's Continue stays and says why
+    in a line under its list, with finish_onboarding's words, until there's a category of yours;
+    the Budget page then shows an empty state whose Add a group makes one as + does, above Debt
+    Payments if there is one; the category picker says where they're made."""
+    import service
+    assert f"const NEED_A_CATEGORY = '{service.NEED_A_CATEGORY}';" in PAGE
+    assert "ob.needCategory = ob.step === 1 && !hasOwnCategory();" in PAGE and "if (!ob.needCategory) ob.step += 1;" in PAGE
+    assert '<p class="small neg" id="ob-need" style="margin:8px 0 0">${esc(NEED_A_CATEGORY)}</p>' in PAGE
+    assert "$('#ob-need').hidden = !ob.needCategory;" in PAGE  # it goes as soon as there's one
+    assert "ob.step = Math.max(0, ob.step - 1); ob.needCategory = false;" in PAGE  # Back still works
+    empty = re.search(r"if \(!view\.groups\.some\(g => g\.role === 'normal'\)\) \{\s*bodies\.unshift\(`(.*?)`\);", PAGE, re.S)
+    assert empty and re.findall(r'data-act="([a-z-]+)"', empty.group(1)) == ["first-group"]
+    assert "else if (act === 'first-group') newGroupAbove(null);" in PAGE
+    assert "call('add_group', [name, before, true])" in PAGE  # with its "New Spending Category", one undo step
+    assert "if (!q && !hasOwnCategory()) html += '<div class=\"o faint\">Add your categories on the Budget page.</div>';" in PAGE
+
+
+def test_a_category_of_yours_is_a_shown_one_in_a_group_of_yours():
+    """What onboarding's Continue and the category picker look for, as finish_onboarding does:
+    the app's own Income and Interest & Fees don't count, nor an empty group or hidden ones."""
+    rule = _run_node(_js("hasOwnCategory") + """
+const cases = {
+  none: [],
+  apps_own: [{ role: 'income', categories: [{ hidden: 0 }] }, { role: 'debt', categories: [{ hidden: 0 }] }],
+  empty_group: [{ role: 'normal', categories: [] }],
+  hidden_only: [{ role: 'normal', categories: [{ hidden: 1 }] }],
+  one: [{ role: 'normal', categories: [] }, { role: 'normal', categories: [{ hidden: 1 }, { hidden: 0 }] }],
+};
+const state = {};
+console.log(JSON.stringify(Object.fromEntries(Object.entries(cases).map(([k, v]) => { state.categories = v; return [k, hasOwnCategory()]; }))));
+""")
+    assert rule == {"none": False, "apps_own": False, "empty_group": False, "hidden_only": False, "one": True}
 
 
 def test_keys_the_page_acts_on_are_marked_handled():
@@ -476,6 +512,154 @@ def test_keys_the_page_acts_on_are_marked_handled():
     for i, line in enumerate(lines):
         if "key === 'Escape'" in line:
             assert "preventDefault" in " ".join(lines[i:i + 3]), f"line {i + 1}: {line.strip()}"
+
+
+# ── the page on Windows (issue #185) ──────────────────────────────────────────
+
+def _js(*names):
+    """The page's own top-level `const NAME = …;` lines and `function NAME(…) {…}` blocks."""
+    parts = []
+    for name in names:
+        found = re.search(rf"^const {name} = [^\n]*$", PAGE, re.M) or re.search(rf"^function {name}\(.*?^}}$", PAGE, re.S | re.M)
+        assert found, name
+        parts.append(found.group(0))
+    return "\n".join(parts) + "\n"
+
+
+def test_one_key_shortcuts_ignore_a_key_pressed_with_ctrl_alt_or_cmd():
+    """The Inbox's one-key shortcuts are that key alone: Ctrl+S split the item, Ctrl+1 filed it.
+    With Ctrl, Alt or ⌘ a key is another shortcut, but one typed with AltGr (which Windows reports
+    as Ctrl+Alt) is a character, so it's the key. Shift is part of the key too: some layouts type
+    / or the digits with it (French). Runs the page's own inboxKeys in Node."""
+    assert "|| withModifier(e)) return;" in PAGE
+    got = _run_node(_js("withModifier", "inboxKeys") + """
+const calls = [];
+const state = { page: 'inbox', blocks: [{ items: [1] }], inboxSel: 0 };
+const chip = n => ({ dataset: { pick: String(n) } });
+const card = {
+  querySelector: s => s === '[data-pick]' ? chip(7) : { act: (s.match(/"(\\w+)"/) || [])[1], click: () => calls.push('other') },
+  querySelectorAll: () => [chip(7), chip(8)],
+};
+const $ = () => card;
+function markSelected() { calls.push('move'); }
+function fileBlock(i, category) { calls.push('file ' + category); }
+function inboxAction(button) { calls.push(button.act); }
+function press(key, mods = {}) {
+  calls.length = 0;
+  let handled = false;
+  inboxKeys({ key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods, target: { closest: () => null },
+              preventDefault: () => { handled = true; }, getModifierState: m => m === 'AltGraph' && !!mods.altGraph });
+  return [calls.join(','), handled];
+}
+console.log(JSON.stringify({
+  s: press('s'), ctrlS: press('s', { ctrlKey: true }), cmdS: press('s', { metaKey: true }), altS: press('s', { altKey: true }),
+  t: press('t'), ctrlT: press('t', { ctrlKey: true }),
+  one: press('1'), ctrlOne: press('1', { ctrlKey: true }), cmdTwo: press('2', { metaKey: true }),
+  enter: press('Enter'), ctrlEnter: press('Enter', { ctrlKey: true }),
+  j: press('j'), down: press('ArrowDown'), altDown: press('ArrowDown', { altKey: true }), cmdJ: press('j', { metaKey: true }),
+  slash: press('/'), altGrSlash: press('/', { ctrlKey: true, altKey: true, altGraph: true }), ctrlAltSlash: press('/', { ctrlKey: true, altKey: true }),
+  shiftSlash: press('/', { shiftKey: true }), shiftOne: press('1', { shiftKey: true }), shiftDown: press('ArrowDown', { shiftKey: true }),
+  ctrlShiftSlash: press('/', { ctrlKey: true, shiftKey: true }),
+}));
+""")
+    for key in ("ctrlS", "cmdS", "altS", "ctrlT", "ctrlOne", "cmdTwo", "ctrlEnter", "altDown", "cmdJ", "ctrlAltSlash", "ctrlShiftSlash"):
+        assert got[key] == ["", False], key  # nothing done, and left to the window
+    assert got["s"] == ["split", True] and got["t"] == ["transfer", True]
+    assert got["one"] == ["file 7", True] and got["enter"] == ["file 7", True]
+    assert got["j"] == ["move", True] and got["down"] == ["move", True]
+    assert got["slash"] == ["other", True] and got["altGrSlash"] == ["other", True]
+    assert got["shiftSlash"] == ["other", True] and got["shiftOne"] == ["file 7", True] and got["shiftDown"] == ["move", True]
+
+
+def test_the_browsers_own_keys_dont_reach_the_window_on_windows():
+    """F5 and Ctrl+R reloaded the page, losing what you were doing; printing, finding and zooming
+    the page aren't the app's. On Windows only: on the Mac the window has none of them, and Ctrl+F
+    and Ctrl+P move the cursor in a text box there. Editing keys and the app's own (Ctrl+Z) pass.
+    On a layout that types no Latin letters, a letter is the one at the key's place (Ctrl+к is Ctrl+R)."""
+    assert "if (onWindows()) keepBrowserKeysOut();" in PAGE
+    assert "window.addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });" in PAGE
+    got = _run_node(_js("BROWSER_KEYS", "BROWSER_CTRL_KEYS", "BROWSER_CTRL_CODES", "ctrlLetter", "browserKey") + """
+const k = (key, code = '', mods = {}) => browserKey({ key, code, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });
+const ctrl = { ctrlKey: true };
+console.log(JSON.stringify({
+  kept: {
+    F5: k('F5', 'F5'), ctrlF5: k('F5', 'F5', ctrl), ctrlR: k('r', 'KeyR', ctrl), hardReload: k('R', 'KeyR', { ctrlKey: true, shiftKey: true }),
+    print: k('p', 'KeyP', ctrl), find: k('f', 'KeyF', ctrl), F3: k('F3', 'F3'), findNext: k('g', 'KeyG', ctrl), savePage: k('s', 'KeyS', ctrl),
+    zoomIn: k('=', 'Equal', ctrl), zoomInPlus: k('+', 'Equal', { ctrlKey: true, shiftKey: true }), zoomInGerman: k('+', 'BracketRight', ctrl),
+    zoomOut: k('-', 'Minus', ctrl), zoomOutPad: k('-', 'NumpadSubtract', ctrl), zoomReset: k('0', 'Digit0', ctrl), zoomResetFrench: k('à', 'Digit0', ctrl),
+    back: k('ArrowLeft', 'ArrowLeft', { altKey: true }), forward: k('ArrowRight', 'ArrowRight', { altKey: true }), backKey: k('BrowserBack'),
+    cyrillicReload: k('к', 'KeyR', ctrl), cyrillicFind: k('а', 'KeyF', ctrl), cyrillicPrint: k('з', 'KeyP', ctrl), greekReload: k('ρ', 'KeyR', ctrl),
+    dvorakPrint: k('p', 'KeyR', ctrl), dvorakReload: k('r', 'KeyO', ctrl),  // a Latin layout goes by the letter, not its place
+  },
+  passed: {
+    undo: k('z', 'KeyZ', ctrl), copy: k('c', 'KeyC', ctrl), paste: k('v', 'KeyV', ctrl), cut: k('x', 'KeyX', ctrl), all: k('a', 'KeyA', ctrl),
+    r: k('r', 'KeyR'), zero: k('0', 'Digit0'), minus: k('-', 'Minus'), altGrBrace: k('}', 'Digit0', { ctrlKey: true, altKey: true }),
+    ctrlAltR: k('r', 'KeyR', { ctrlKey: true, altKey: true }), cmdR: k('r', 'KeyR', { metaKey: true }), cmdF: k('f', 'KeyF', { metaKey: true }),
+    left: k('ArrowLeft', 'ArrowLeft'), wordLeft: k('ArrowLeft', 'ArrowLeft', ctrl), tab: k('Tab', 'Tab'), enter: k('Enter', 'Enter'), escape: k('Escape', 'Escape'),
+    cyrillicCopy: k('с', 'KeyC', ctrl), cyrillicUndo: k('я', 'KeyZ', ctrl), cyrillicR: k('к', 'KeyR'), dvorakAtF: k('u', 'KeyF', ctrl),
+    noKey: browserKey({ code: '', ctrlKey: true, altKey: false, metaKey: false }),
+  },
+}));
+""")
+    assert [key for key, kept in got["kept"].items() if not kept] == []
+    assert [key for key, kept in got["passed"].items() if kept] == []
+
+
+_MAC_WORDS = re.compile(r"⌘|\bReturn\b|\bMacs?\b|macOS|Finder|Keychain|TextEdit")
+_STRING = r"""('[^'\\]*(?:\\.[^'\\]*)*'|"[^"\\]*(?:\\.[^"\\]*)*"|`[^`\\]*(?:\\.[^`\\]*)*`)"""
+_MAC_BRANCH = re.compile(rf"onWindows\(\) \? {_STRING} : {_STRING}")
+
+
+def _mac_words_on_windows(page):
+    """Lines (outside comments) with a Mac word that Windows would show: the page as it is on Windows,
+    each `onWindows() ? '…' : '…'` read as its Windows branch."""
+    page = re.sub(r"<!--.*?-->|/\*.*?\*/", "", page, flags=re.S)
+    found = []
+    for line in page.splitlines():
+        code = _MAC_BRANCH.sub(lambda m: m.group(1), re.sub(r"(^|\s)//.*$", "", line))
+        if _MAC_WORDS.search(code):
+            found.append(line.strip())
+    return found
+
+
+def test_on_windows_the_page_never_mentions_the_mac():
+    """Ctrl+Z and Enter on Windows, ⌘Z and Return on the Mac; never the Mac, Finder or the
+    Keychain there. "On your Mac" is "on this computer" on both. A Mac word outside a comment
+    is only ever the Mac's side of `onWindows() ? … : …`."""
+    assert _mac_words_on_windows(PAGE) == []
+    assert "on your Mac" not in PAGE and "on this computer" in PAGE
+    assert "const undoKey = () => onWindows() ? 'Ctrl+Z' : '⌘Z';" in PAGE
+    assert "const returnKey = () => onWindows() ? 'Enter' : 'Return';" in PAGE
+    assert "press ${returnKey()}" in PAGE and "${undoKey()} undo" in PAGE
+    # Windows' fonts only on Windows (Segoe UI Variable by the name WebView2 finds it); the Mac's as they were
+    assert 'font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;' in PAGE
+    assert ':root[data-platform="windows"] body { font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; }' in PAGE
+    assert PAGE.count('"Segoe') == 2  # nowhere else
+    assert re.search(r'--mono: [^;]*"Cascadia Mono", Consolas', PAGE)
+    assert PAGE.count("ui-monospace") == 1  # every monospace text uses --mono
+
+
+def test_the_mac_words_check_sees_what_it_should():
+    """The check above reads a line as Windows shows it: only the Mac's branch may say a Mac word."""
+    fine = ["const undoKey = () => onWindows() ? 'Ctrl+Z' : '⌘Z';",
+            "toast(onWindows() ? `Saved` : `Saved in the Keychain`);",
+            "// ⌘Z undoes it", "/* on the Mac */ x()", "<!-- the Mac's -->"]
+    caught = ["toast((onWindows() ? 'a' : 'b') + ' in Finder');",
+              "toast(onWindows() ? 'Open it in Finder' : 'Open it');",
+              "toast(onWindows() ? 'a' : 'b'); toast('Press Return');",
+              "x = 'on your Mac';", "help(`⌘Z undo`);", "x = onWindows() && 'Keychain';"]
+    assert _mac_words_on_windows("\n".join(fine)) == []
+    assert _mac_words_on_windows("\n".join(caught)) == caught
+
+
+def test_tab_goes_from_box_to_box_on_the_budget_page():
+    """WebKit leaves buttons out of the Tab order and WebView2 doesn't: the row tools (+, ✎, ✕)
+    and the arrows by an Assigned box are out of it, so Tab goes from Assigned box to Assigned box
+    on Windows too, as the help under the table says."""
+    for tool in ("data-group-plus", "data-group-pencil", "data-group-x", "data-cat-plus", "data-cat-pencil",
+                 "data-copy-owed", "data-copy-budget", "data-copy-spent"):
+        drawn = re.findall(rf'<button [^>]*{tool}="[^"]*"[^>]*>', PAGE)
+        assert drawn and all('tabindex="-1"' in b for b in drawn), tool
 
 
 

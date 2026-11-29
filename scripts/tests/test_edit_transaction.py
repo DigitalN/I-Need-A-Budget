@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Changing the amount of a transaction added by hand. Made-up data only."""
 
-from helpers import CARD_FILE, call, card_csv, write
+from helpers import CARD_FILE, call, card_csv, finish_setup, write
 
 
 def _add(app, *args):
@@ -13,7 +13,7 @@ def _budget(app):
     gid = call(app, "add_group", "Everyday")
     food, house = call(app, "add_category", gid, "Food"), call(app, "add_category", gid, "Household")
     cheq = call(app, "add_account", "Chequing", "chequing", 100000, "2026-09-30")
-    call(app, "finish_onboarding", "2026-10")
+    finish_setup(app, "2026-10")
     return food, house, cheq
 
 
