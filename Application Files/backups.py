@@ -17,7 +17,8 @@ half a copy under a backup's name.
   backups from the data folder's old `Backups/` (where they were until 1.3.1) over, once.
 - `changed`: the budget's `digest` isn't the one `make` kept in meta, or the file `make`
   made (its name is in meta too) is in neither folder: the newest backup deleted by hand,
-  so none holds the budget as it is until the next change.
+  so none holds the budget as it is until the next change. Moved by `move_old` under another
+  name (a computer's tag added, a " (2)"), the name in meta follows it.
 - The copy made before a database upgrade (db.py) goes to the same folder, under its own
   name, and is kept as long as the others.
 - `prune` keeps every backup from the last four months. The newest from before today is
@@ -334,7 +335,7 @@ def _ours_or_old(path, tag):
         return False
 
 
-def move_old(old, new, sleep=time.sleep, tag=None):
+def move_old(old, new, sleep=time.sleep, tag=None, db=None):
     """Moves every file from the old backups folder into `new`, then removes the old folder
     (`remove_folder`: a sync tool may hold it for a moment once it's empty). Never into a folder
     inside the old one: whatever else is in it (a budget folder's Budget.inab) would go too.
@@ -344,11 +345,14 @@ def move_old(old, new, sleep=time.sleep, tag=None):
     isn't copied twice. `tag`: the computer moving them into a budget folder's Backups/, which
     every computer backs up into (db.backup_tag): a backup whose name has no computer's (1.4's in
     Documents, one made before a budget folder was chosen) is named by it as it moves, so it's that
-    computer's to prune. Returns how many moved."""
+    computer's to prune. `db`: the budget whose backups they are, when `new` is its backups folder:
+    the newest one's name kept in meta follows it (`_follow`), or `changed` would find it in neither
+    folder and the next quit would back up a budget it already holds. Returns how many moved."""
     old, new = Path(old), Path(new)
     if not old.is_dir() or (new.exists() and old.samefile(new)) or _inside(new, old):
         return 0
     new.mkdir(parents=True, exist_ok=True)
+    newest = db.get_meta(FILE_KEY) if db is not None else None
     moved = 0
     for path in sorted(old.iterdir()):  # a backup comes before its side files
         if path.name == ".DS_Store" or (path.is_file() and _partial(path)):
@@ -365,12 +369,22 @@ def move_old(old, new, sleep=time.sleep, tag=None):
             target = _free_name(target)
         _move_with_side_files(path, target)
         moved += not same
+        if newest and path.name == newest and target.name != newest:
+            _follow(db, newest, target.name)
     if moved:
         log.info("Moved %d backup%s from %s to %s", moved, "" if moved == 1 else "s", old, new)
     why = remove_folder(old, sleep)
     if why:
         log.warning("Left %s: %s", old, why)
     return moved
+
+
+def _follow(db, name, new_name):
+    """The newest backup (meta FILE_KEY: `name`) moved into the backups folder as `new_name` (named by this
+    computer's tag, or " (2)" when another file there had its name): `changed` finds it by that name from
+    now on, unless a file is still found by the old one, which `changed` was finding all along."""
+    if not any(os.path.isfile(folder / name) for folder in _folders(db)):
+        db.set_meta(FILE_KEY, new_name)
 
 
 def with_tag(filename, tag):
@@ -493,7 +507,7 @@ def at_launch(db, now=None):
     is tried even if one before it failed. Returns the backup made, if any."""
     now = now or datetime.now()
     _try("Moving the old backups", lambda: move_old(db.path.parent / OLD_FOLDER_NAME, db.backup_dir,
-                                                    tag=getattr(db, "backup_tag", None)))
+                                                    tag=getattr(db, "backup_tag", None), db=db))
     made = _try("Backing up at launch", lambda: make(db, now) if changed(db) else None)
     _prune_all(db, now)
     return made
