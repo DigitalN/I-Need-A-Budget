@@ -85,9 +85,12 @@ this computer's), every other budget file in the old folder goes into the new fo
 already has a budget is never written to, nor one the move empties or inside it (the data folder,
 the backups folder in use, the budget folder's Imported Files): the budget saved there would go with
 the rest. Once Budget.inab has landed, nothing undoes the move. **Opening** one (`open_from`, a new
-computer): this computer's budget, unless it's new and empty, goes into that folder's Backups/ first. The same
+computer): this computer's budget, unless it's new and empty, goes into that folder's Backups/ first, and
+its backups from before it had a budget folder (1.4's in Documents) follow, as for Move… (another budget
+folder's Backups/ stays with that budget). The same
 budget opened in another folder (following a move) carries on by the rules, and what reached the
-old folder after the move comes too: budgets into Backups/, backups and imported files.
+old folder after the move comes too: budgets into Backups/, backups and imported files. Wherever
+backups move, the name of the newest kept in meta (backups.FILE_KEY) follows it.
 
 **Restoring a backup** (backups.py): quit the app on every computer, then copy the backup into the
 budget folder as `Budget.inab`. It's an old save: the first computer that opens the budget asks
@@ -1051,8 +1054,7 @@ class BudgetFolder:
                 raise
             self._use(target)
             for leftovers in (old_backups, self.db.path.parent / backups.OLD_FOLDER_NAME):
-                _try(f"Moving the backups from {leftovers}",
-                     lambda: backups.move_old(leftovers, target / BACKUPS, self._sleep, self.db.backup_tag))
+                _try(f"Moving the backups from {leftovers}", lambda: self._bring_backups(leftovers, target))
             _try("Moving the imported files",
                  lambda: _move_tree(self.data_dir / IMPORTED_FILES, target / IMPORTED_FILES, self._sleep))
             if old is not None:
@@ -1109,7 +1111,7 @@ class BudgetFolder:
                 raise UserError(newer_message(save))
             # The same budget as this computer's only when both count a computer (an id is new for each budget),
             # it's this computer's own folder, or it's where its budget moved: never by which looks older.
-            mine, old = self._mine(), self.folder
+            mine, old, old_backups = self._mine(), self.folder, Path(self.db.backup_dir)
             following = old is not None and not _same(old, target) and bool(_read_json(old / MOVED_NOTE))
             shared = mine is not None and (
                 (old is not None and _same(old, target)) or following or bool(set(save.counts) & set(mine.counts)))
@@ -1131,6 +1133,9 @@ class BudgetFolder:
                     self._use(old)
                 self._announce(old)
                 raise
+            if old is None:  # the backups from before a budget folder (Documents' at the 1.5.0 upgrade) follow it, as
+                # for Move…: nothing would prune them there again. Another budget folder's Backups/ stay with its budget
+                _try(f"Moving the backups from {old_backups}", lambda: self._bring_backups(old_backups, target))
             log.info("Opened the budget in %s", target)
             return self.check(wait=False)
 
@@ -1267,10 +1272,15 @@ class BudgetFolder:
             reachable = _is_dir(self.folder)
             self.db.backup_dir = self.folder / BACKUPS if reachable else self.db.path.parent / backups.OLD_FOLDER_NAME
 
+    def _bring_backups(self, old, folder):
+        """The backups in `old` into the budget folder's Backups/, named by this computer's tag when they have
+        no computer's (`backups.move_old`), the name of the newest kept in meta following it."""
+        backups.move_old(old, folder / BACKUPS, self._sleep, self.db.backup_tag, self.db)
+
     def _bring_leftovers(self, folder):
         """What waited in this computer's data folder while the budget folder couldn't be reached."""
-        _try("Moving the backups that waited", lambda: backups.move_old(
-            self.db.path.parent / backups.OLD_FOLDER_NAME, folder / BACKUPS, self._sleep, self.db.backup_tag))
+        _try("Moving the backups that waited", lambda: self._bring_backups(
+            self.db.path.parent / backups.OLD_FOLDER_NAME, folder))
         _try("Moving the imported files that waited", lambda: _move_tree(
             self.data_dir / IMPORTED_FILES, folder / IMPORTED_FILES, self._sleep))
 
@@ -1279,8 +1289,7 @@ class BudgetFolder:
         hadn't heard of it yet (a save of its own, a copy put away, a file it imported, a backup copied
         in), follows the budget: its backups, then its budgets into Backups/ (`_bring_budgets`: the move
         stands), then its imported files."""
-        _try(f"Moving the backups left in {old}", lambda: backups.move_old(
-            old / BACKUPS, folder / BACKUPS, self._sleep, self.db.backup_tag))
+        _try(f"Moving the backups left in {old}", lambda: self._bring_backups(old / BACKUPS, folder))
         _try(f"Keeping the budgets left in {old}", lambda: self._bring_budgets(old))
         _try(f"Moving the imported files left in {old}", lambda: _move_tree(
             old / IMPORTED_FILES, folder / IMPORTED_FILES, self._sleep))

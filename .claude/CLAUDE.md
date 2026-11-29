@@ -164,7 +164,8 @@ All in `Application Files/`:
   place go with it; with a budget folder only this computer's, by the tag in their names),
   `move_old` (the data folder's old `Backups/`, and Documents' into a budget folder, never into a
   folder inside the one it empties: a backup with no computer's tag in its name, 1.4's, gets the
-  moving computer's, `with_tag`, so it's that computer's to prune), `remove_folder` (a folder a
+  moving computer's, `with_tag`, so it's that computer's to prune; given the `db`, the newest's name
+  in meta follows it, `_follow`, so `changed` still finds it), `remove_folder` (a folder a
   move emptied, tried again while a sync tool holds it, as budget_folder.py does a file; the log
   says what's still in one it leaves).
   `scripts/tests/test_backups.py` covers it, every way of quitting included.
@@ -189,7 +190,9 @@ All in `Application Files/`:
   `Backups/`; never into a folder the move empties or one inside it: the data folder, the backups
   folder in use, Documents' at the 1.5.0 upgrade, or the budget folder's Imported Files; once
   `Budget.inab` has landed nothing undoes the move, a file held just after it included),
-  `open_from`, notes of where it's open. This computer's id in saves is new for each
+  `open_from` (as for `move_to`, the backups from before a budget folder, 1.4's in Documents, follow
+  the budget; another budget folder's `Backups/` stays), notes of where it's open. Every move of
+  backups goes through `_bring_backups`. This computer's id in saves is new for each
   budget and machine (`computer.json`, `computer.machine_id`); its files in the folder are named by
   its name and the start of that id (`computer_tag`, `tag_in`; its earlier tags kept in
   `computer.json`, so `prune` deletes backups named by them as its own, and its note named by one

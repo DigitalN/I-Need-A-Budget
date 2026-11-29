@@ -2205,6 +2205,55 @@ def test_the_backups_a_1_4_copy_brings_in_are_pruned_as_its_own(tmp_path):
     assert names(moved_in) == [backups.with_tag(newest, tag)]
 
 
+@pytest.mark.parametrize("waited", [False, True])
+def test_the_newest_backup_moved_in_still_holds_the_budget(tmp_path, waited):
+    """Move… at the 1.5.0 upgrade names 1.4's backups by this computer's tag as they move in. The name of the
+    newest one, kept in meta, was still its old one, found in neither backups folder, so the next quit made a
+    complete backup of a budget the newest one already held. The same for one that waited in the data
+    folder's Backups/ (Documents couldn't be written). A new id names the backups made from then on by
+    another tag; the ones there keep their names, so the name kept still finds the newest."""
+    folder, documents = tmp_path / "Budget", tmp_path / "Documents" / backups.FOLDER_NAME
+    a = computer(tmp_path, "PC-A")
+    a.db.backup_dir = documents  # where main.py put them until 1.5.0
+    add_category(a.db, "Groceries")
+    made = backups.make(a.db)
+    if waited:  # where backups.save puts it when Documents can't be written
+        (a.data_dir / backups.OLD_FOLDER_NAME).mkdir()
+        made = made.rename(a.data_dir / backups.OLD_FOLDER_NAME / made.name)
+    assert not backups.changed(a.db)
+    a.move_to(folder)
+    moved_in = backups.with_tag(made.name, a.db.backup_tag)
+    assert names(folder / "Backups") == [moved_in] and a.db.get_meta(backups.FILE_KEY) == moved_in
+    assert not backups.changed(a.db)
+    a.at_quit()
+    a.at_launch()
+    assert names(folder / "Backups") == [moved_in]  # none made: the newest holds the budget as it is
+    tag = a.db.backup_tag
+    a._new_id()
+    assert a.db.backup_tag != tag and not backups.changed(a.db)
+
+
+def test_opening_the_budget_at_the_upgrade_brings_1_4s_backups_along(tmp_path):
+    """A 1.4 copy that took Open my budget at the 1.5.0 upgrade (another computer had moved its budget in)
+    left its backups in Documents' I Need A Budget Backups. Backups go to the budget folder's from then on,
+    and nothing pruned that folder again: on a Mac that syncs Documents, they stayed in iCloud for good. They
+    follow the budget as with Move…, named by this computer's tag, so they're its own to prune."""
+    folder, documents = tmp_path / "Budget", tmp_path / "Documents" / backups.FOLDER_NAME
+    a = computer(tmp_path, "PC-A")
+    add_category(a.db, "Groceries")
+    a.move_to(folder)
+    b = computer(tmp_path, "PC-B")
+    b.db.backup_dir = documents  # where main.py put them until 1.5.0
+    add_category(b.db, "Rent")
+    b.db.set_meta("onboarded", "1")
+    made = backups.make(b.db)
+    assert b.open_from(folder)["state"] == "saved"
+    b.at_quit()
+    b.at_launch()
+    assert categories(b.db) == ["Groceries"] and b.db.backup_dir == folder / "Backups"
+    assert not documents.exists() and backups.with_tag(made.name, b.db.backup_tag) in names(folder / "Backups")
+
+
 def test_a_budget_file_held_just_after_it_lands_never_rolls_a_move_back(tmp_path, monkeypatch):
     """Windows: OneDrive or an antivirus opens the new Budget.inab without letting others read it, just as
     it lands. Reading it back failed the move, which put settings.json back on the old folder though the

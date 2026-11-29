@@ -608,6 +608,24 @@ def test_backups_never_move_into_a_folder_inside_the_old_one(tmp_path):
     assert names(old) == sorted(OLD + ["Budget.inab"])
 
 
+def test_the_newest_backup_moved_under_another_name_still_holds_the_budget(tmp_path):
+    """The newest backup waited in the data folder's Backups/ with no computer's name (Documents couldn't be
+    written), then moved into a budget folder's at a launch, named by this computer's tag. The name kept in
+    meta was still its old one, found in neither backups folder, so that launch made a complete backup of a
+    budget the newest one already held."""
+    db = open_db(tmp_path)
+    add_category(db, "Groceries")
+    waited = tmp_path / backups.OLD_FOLDER_NAME
+    waited.mkdir()
+    backups.make(db, QUIT).rename(waited / backups.name(QUIT))  # where save() puts it when Documents can't be written
+    db.backup_dir, db.backup_tag = tmp_path / "Budget" / "Backups", "PC-A 3f2a9c"  # a budget folder's, from 1.5.0
+    assert not backups.changed(db)
+    assert backups.at_launch(db, datetime(2026, 11, 9, 8, 0, 0)) is None
+    assert names(db.backup_dir) == ["budget-2026-11-08-14-32-05 on PC-A 3f2a9c.db"] and not waited.exists()
+    assert db.get_meta(backups.FILE_KEY) == "budget-2026-11-08-14-32-05 on PC-A 3f2a9c.db"
+    assert not backups.changed(db)
+
+
 # ── the old folder in the data folder ──
 
 OLD = ["budget-2026-10-30.db", "budget-2026-11-08.db", "budget-before-upgrade-v6-to-v7-2026-10-12.db",
