@@ -306,3 +306,75 @@ def test_nothing_learnt_is_not_said(app):
     out = call(app, "import_files", [str(path)])
     assert out["learnt"]["examples"] == 0
     assert call(app, "undo_step")["undoes"] == "The categories brought over from YNAB are deleted."
+
+
+# ── Start over (1. Files' Back once something has come over) ──
+
+def test_start_over_after_an_export_removes_what_came_over_as_one_undo_step(app):
+    import ledger
+    with app.db.write() as c:
+        own = ledger.interest_category(c)
+    rows = ROWS + [("Dec 2026", "Bills", "Interest & Fees", "$5.00", "$0.00", "$5.00")]
+    call(app, "import_files", [str(ynab_zip(app.test_downloads, rows))])
+    gid = next(g["id"] for g in call(app, "categories") if g["name"] == "Everyday")
+    call(app, "add_category", gid, "Added Since")
+    assert app.db.get_meta("brought_over")
+    out = app.dispatch("start_over", [])
+    assert out["ok"] and out["step"]
+    assert tree(app) == [("Debt Payments", ["Interest & Fees"]), ("Income", ["Income"])]  # the app's own stays
+    with app.db.read() as c:
+        assert ledger.interest_category(c) == own
+        assert c.execute("SELECT COUNT(*) FROM examples").fetchone()[0] == 0
+        assert c.execute("SELECT COUNT(*) FROM budget").fetchone()[0] == 0
+    assert app.db.get_meta("brought_over") is None
+    assert call(app, "scan_downloads")["brought_over"] is False
+    step = call(app, "undo_step")
+    assert step["label"] == "Start over" and step["big"]
+    assert step["undoes"] == "What came over from YNAB comes back."
+    call(app, "undo")
+    assert {n for _, cats in tree(app) for n in cats} >= {"Rent", "Groceries", "Fun", "Added Since"}
+    assert app.db.get_meta("brought_over")
+
+
+def test_start_over_after_a_setup_file(app, tmp_path_factory):
+    import shutil
+    app.folder.move_to(tmp_path_factory.mktemp("sync") / "I Need A Budget")
+    app.hooks["trash"] = shutil.rmtree
+    from test_setup_with_ai import good, settle, write_setup
+    call(app, "setup_with_ai")
+    write_setup(app, good())
+    assert call(app, "look_for_setup_file")["state"] == "taken"
+    settle(app)
+    assert call(app, "scan_downloads")["brought_from"] == "YNAB"
+    call(app, "start_over")
+    assert tree(app) == [("Income", ["Income"])]
+    assert call(app, "look_for_setup_file")["brought_over"] is False  # the question, and a setup file, can come again
+
+
+def test_start_over_sends_what_the_app_filed_in_removed_categories_back_to_the_inbox(app):
+    from helpers import CARD_FILE, card_csv, txns
+    call(app, "import_files", [str(ynab_zip(app.test_downloads))])  # teaches Sample Grocer → Groceries
+    call(app, "import_files", [str(write(app.test_downloads, CARD_FILE, card_csv(
+        [("12/20/2026", "Sample Grocer", "-12.00", "Grocery")])))])
+    [t] = txns(app)
+    assert (t["category_name"], t["status"]) == ("Groceries", "done")
+    call(app, "start_over")
+    [t] = txns(app)
+    assert t["status"] == "review" and t["category_name"] is None
+    assert len(call(app, "accounts")) == 1  # accounts, imports and bank files stay
+
+
+def test_start_over_is_only_while_setting_up(app):
+    finish_setup(app, "2026-12")
+    assert not app.dispatch("start_over", [])["ok"]
+
+
+def test_a_loose_ynab_plan_and_register_are_one_row_on_onboardings_list(app):
+    for name, text in (("Plan", plan(ROWS)), ("Register", '"Account","Flag","Date","Payee","Category Group/Category",'
+                                                          '"Category Group","Category","Memo","Outflow","Inflow","Cleared"\n'
+                                                          '"Sample Chequing","","12/15/2026","Sample Grocer","Everyday: Groceries",'
+                                                          '"Everyday","Groceries","","$85.20","$0.00","Cleared"\n')):
+        write(app.test_downloads, f"YNAB Export - Sample Plan as of 2026-12-16 1015 - {name}.csv", text)
+    [row] = call(app, "scan_downloads")["files"]
+    assert row["filename"] == "YNAB Export - Sample Plan as of 2026-12-16 1015 - Plan.csv, Register.csv"
+    assert len(row["paths"]) == 2 and row["brings"] == "Brings your categories, amounts and payees over"

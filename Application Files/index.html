@@ -372,6 +372,7 @@ body.dragging .drop-hint { display: flex; }
 .steps { display: flex; gap: 6px; margin: 14px 0 26px; }
 .steps div { flex: 1; height: 4px; border-radius: 2px; background: var(--seg-bg); }
 .steps div.done { background: var(--accent); }
+.ob-sub { margin: 16px 0 8px; font-size: 13px; }
 .steps div.back { cursor: pointer; position: relative; }  /* a step already reached: click to go back to it */
 .steps div.back::before { content: ''; position: absolute; inset: -9px 0; }  /* the 4px bar is hard to hit */
 .filelist label { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--line); }
@@ -3400,21 +3401,32 @@ async function renderOnboarding() {
   } else if (ob.step === 0) {
     if (!ob.files) ob.files = await call('scan_downloads');
     const files = ob.files.files;
+    // An old app's export is a radio in "Your old budget" (one brings the categories over; None too): one is chosen
+    // when it's the only one and brings something, else None until you pick. Bank files keep their checkboxes.
+    const old = files.map((f, i) => ({ f, i })).filter(({ f }) => EXPORTS[f.format]);
+    const bank = files.map((f, i) => ({ f, i })).filter(({ f }) => !EXPORTS[f.format]);
+    const chosen = old.length === 1 && !old[0].f.already_imported ? old[0].i : null;
     body = `<h3>1. Bring in your bank files</h3>
       ${ob.way === 'export' ? `<div class="notice info ob-export" style="margin-bottom:12px"><div>Download your old budget's export: in YNAB, your plan's name → Export Plan; in Actual, Settings → Export data. It shows in the list below once it's in Downloads, or drop it here.
         <div class="small" style="margin-top:6px">YNAB's export doesn't have your targets. To bring them over as Budgeted amounts, use an AI assistant instead.</div></div>
         <button class="btn small" data-ob="ai-notice">Use an AI assistant</button></div>` : ''}
       <p class="muted">From your bank's website, download a few months of transactions for each account. Pick <b>Quicken (QFX)</b> or <b>Money (OFX)</b> if it's offered: those include the balance and need no setting up. CSV works too. Overlapping files are fine: nothing is imported twice.</p>
       ${ob.way === 'export' ? '' : `<p class="small muted">Coming from YNAB or Actual Budget? Drop its export here too, and the app brings your categories, amounts and payees over. In YNAB: your plan's name → Export Plan. In Actual: Settings → Export data.</p>`}
-      <div class="card filelist">${files.length ? files.map((f, i) => f.refused ? `<label><span></span>
+      ${old.length ? `<h4 class="ob-sub">Your old budget</h4>
+      <div class="card filelist ob-old">${old.map(({ f, i }) => `<label><input type="radio" name="ob-old" data-old="${i}" ${chosen === i ? 'checked' : ''}>
+          <div><b>${esc(f.account_name)}</b> <span class="muted small">${esc(f.filename)}</span><div class="small muted">${esc(f.brings)}</div></div>
+          <span class="tag info">${EXPORTS[f.format]}</span></label>`).join('')}
+        <label><input type="radio" name="ob-old" data-old="" ${chosen === null ? 'checked' : ''}><div><b>None</b></div><span></span></label></div>
+      <h4 class="ob-sub">Bank files</h4>` : ''}
+      <div class="card filelist">${bank.length ? bank.map(({ f, i }) => f.refused ? `<label><span></span>
           <div><b>${esc(f.filename)}</b><div class="small muted">${esc(f.error)} It won't be imported.</div></div></label>` : f.needs_setup ? `<label><button type="button" data-ob="setup" data-file="${i}" class="btn small">Set up…</button>
           <div><b>${esc(f.filename)}</b><div class="small muted">${plural(f.rows, 'transaction')}${f.first_date ? `, ${dayYear(f.first_date)} – ${dayYear(f.last_date)}` : ''} · ${f.needs_setup === 'layout' ? 'show the app its columns once' : 'which account is it for?'}</div></div>
           <span class="tag">CSV</span></label>` : `<label><input type="checkbox" data-file="${i}" ${f.already_imported ? '' : 'checked'}>
-          <div><b>${esc(f.account_name || f.filename)}</b> <span class="muted small">${esc(f.filename)}</span><div class="small muted">${EXPORTS[f.format] ? esc(f.brings) : `${plural(f.rows, 'transaction')}, ${dayYear(f.first_date)} – ${dayYear(f.last_date)}`}${f.already_imported ? ' · already imported' : ''}</div></div>
-          <span class="tag ${EXPORTS[f.format] ? 'info' : ''}">${EXPORTS[f.format] || (f.format === 'ofx' ? 'OFX' : 'CSV')}</span></label>`).join('')
+          <div><b>${esc(f.account_name || f.filename)}</b> <span class="muted small">${esc(f.filename)}</span><div class="small muted">${plural(f.rows, 'transaction')}, ${dayYear(f.first_date)} – ${dayYear(f.last_date)}${f.already_imported ? ' · already imported' : ''}</div></div>
+          <span class="tag">${f.format === 'ofx' ? 'OFX' : 'CSV'}</span></label>`).join('')
         : `<div class="empty"><b>No bank files in ${esc(ob.files.folder)}</b>Download some, then look again.</div>`}</div>
       ${ob.results ? `<div class="notice info" style="margin-top:12px">${esc(ob.results)}</div>` : ''}
-      <div class="row" style="margin-top:16px">${ob.files.brought_over ? '' : '<button class="btn" data-ob="files-back">Back</button>'}<button class="btn" data-ob="rescan">Look again</button><button class="btn" data-ob="choose">Choose files…</button><span class="spacer"></span>
+      <div class="row" style="margin-top:16px"><button class="btn" data-ob="files-back">Back</button><button class="btn" data-ob="rescan">Look again</button><button class="btn" data-ob="choose">Choose files…</button><span class="spacer"></span>
         <button class="btn primary" data-ob="import">${files.some(f => !f.already_imported && !f.refused) ? 'Import and continue' : 'Continue'}</button></div>`;
   } else if (ob.step === 1) {
     await loadCategories();
@@ -3489,7 +3501,17 @@ async function onboardingAction(btn) {
   } else if (a === 'ai-skip' || a === 'ai-back') {
     await call('skip_setup_with_ai');  // the folder to the Trash either way
     ob.ai = a === 'ai-back' ? 'ask' : null; ob.aiLook = null; ob.step = 0;
-  } else if (a === 'files-back') { ob.ai = 'ask'; ob.way = null; ob.results = null; }
+  } else if (a === 'files-back') {
+    // Once something has come over, going back means starting over: asked first (service.start_over).
+    if (ob.files && ob.files.brought_over) {
+      const v = await dialog({ title: 'Start over?', body: `<p>What came over from ${esc(ob.files.brought_from || 'your old budget')} is removed: its categories, amounts and the payees it taught. Your bank files stay.</p>`,
+        actions: [{ label: 'Keep it', value: 'keep' }, { label: 'Start over', value: 'over', primary: true }] });
+      if (v !== 'over') return;
+      await call('start_over');
+      ob.files = null;
+    }
+    ob.ai = 'ask'; ob.way = null; ob.results = null;
+  }
   else if (a === 'step') {  // a step already reached, from the steps bar: as that step's Back would leave it
     ob.step = Math.min(ob.step, Number(btn.dataset.step)); ob.needCategory = false;
   } else if (a === 'rescan') { ob.files = null; ob.results = null; }
@@ -3504,7 +3526,9 @@ async function onboardingAction(btn) {
     const o = await setupFile(ob.files.files[Number(btn.dataset.file)].path);
     if (o) { ob.results = summarizeImport(o); ob.files = null; }
   } else if (a === 'import') {
-    const paths = $$('[data-file]').filter(el => el.checked).map(el => ob.files.files[Number(el.dataset.file)].path);
+    const picked = $('[data-old]:checked');
+    const paths = [...(picked && picked.dataset.old !== '' ? ob.files.files[Number(picked.dataset.old)].paths : []),
+      ...$$('[data-file]').filter(el => el.checked).flatMap(el => ob.files.files[Number(el.dataset.file)].paths)];
     if (paths.length) {
       btn.disabled = true; btn.textContent = 'Importing…';
       const r = await call('import_files', [paths]);
@@ -4031,6 +4055,11 @@ window.appEvent = (name, payload) => {
     if (payload.counts) setCounts(payload.counts);
     const waiting = payload.needs_setup || [];
     const message = importMessage(payload);
+    if (!$('#onboard').hidden && !ob.ai && !payload.auto) {  // dropped while setting up: the step shows what came in
+      ob.files = null;
+      ob.results = summarizeImport(payload);
+      if (!busyNow()) renderOnboarding();
+    }
     if (waiting.length && !payload.auto) {  // you dropped them: ask now, and say the rest after (it redraws then)
       setupFiles(waiting, message);
       return;

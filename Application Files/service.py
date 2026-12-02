@@ -414,10 +414,12 @@ class BudgetService:
             item = self._describe_file(path)
             if item.get("format") or item.get("refused"):
                 found.append(item)
+        found = _one_row_per_export(found)
         found.sort(key=lambda i: (bool(i.get("refused")), i["format"] in importer.LEARNT_FORMATS, i.get("account_name") or "",
                                   i.get("first_date") or ""))
-        return {"folder": str(self.settings.downloads_dir()), "files": found,
-                "brought_over": self.db.get_meta(BROUGHT_OVER) is not None}
+        kept = self.db.get_meta(BROUGHT_OVER)
+        return {"folder": str(self.settings.downloads_dir()), "files": found, "brought_over": kept is not None,
+                "brought_from": (json.loads(kept).get("from") if kept else None)}
 
     @exposed
     def import_files(self, paths, archive=True):
@@ -1405,6 +1407,53 @@ class BudgetService:
         except OSError as e:
             log.warning("Couldn't copy to the clipboard: %s", e)
             raise UserError("Couldn't copy it: select the text and copy it yourself.") from None
+        return True
+
+    @exposed
+    def start_over(self):
+        """1. Files' Back once something has come over from an old app (an export or a setup file), when you say Start
+        over: what came over is removed, as one big undo step, and setting up asks "Coming from another budgeting
+        app?" again. Every category in your groups goes (any added since too), with its Budgeted, note and Assigned,
+        and the groups left empty; the kept months (meta `brought_over`); and what YNAB's and Actual's exports taught.
+        The app's own categories stay: Income, card payment categories, and Interest & Fees, which goes back to where
+        the app keeps it. Transactions the app had filed in a removed category wait in the inbox again, the app's
+        way, and the re-check runs. Accounts, imports and bank files stay. Only while setting up."""
+        if self.db.get_meta("onboarded") == "1":
+            raise UserError("Your budget is set up already.")
+        kept = self.db.get_meta(BROUGHT_OVER)
+        source = (json.loads(kept).get("from") if kept else None) or "your old budget"
+        with self.db.write("Start over") as c:
+            interest = c.execute("SELECT value FROM meta WHERE key = 'interest_category_id'").fetchone()
+            interest = int(interest["value"]) if interest else None
+            yours = [r["id"] for r in c.execute(
+                "SELECT c.id FROM categories c JOIN category_groups g ON g.id = c.group_id "
+                "WHERE g.role = 'normal' AND c.debt_account_id IS NULL")]
+            if interest in yours:  # the app's own: back where the app keeps it
+                yours.remove(interest)
+                group = ledger.debt_group(c)
+                c.execute("UPDATE categories SET group_id = ?, sort = (SELECT COALESCE(MAX(sort), 0) + 1 FROM "
+                          "categories WHERE group_id = ?) WHERE id = ?", (group, group, interest))
+            marks = ",".join("?" * len(yours))
+            filed = [r[0] for r in c.execute(
+                f"SELECT id FROM transactions WHERE category_id IN ({marks}) UNION "
+                f"SELECT transaction_id FROM splits WHERE category_id IN ({marks})", yours + yours)] if yours else []
+            c.execute("DELETE FROM examples WHERE source IN ('ynab', 'actual')")
+            if yours:
+                c.execute(f"DELETE FROM examples WHERE category_id IN ({marks})", yours)
+                c.execute(f"DELETE FROM budget WHERE category_id IN ({marks})", yours)
+                c.execute(f"UPDATE subscriptions SET category_id = NULL WHERE category_id IN ({marks})", yours)
+                c.execute(f"DELETE FROM splits WHERE category_id IN ({marks})", yours)
+                c.execute(f"UPDATE transactions SET category_id = NULL WHERE category_id IN ({marks})", yours)
+                c.execute(f"DELETE FROM categories WHERE id IN ({marks})", yours)
+            c.execute("DELETE FROM category_groups WHERE role = 'normal' AND id NOT IN "
+                      "(SELECT DISTINCT group_id FROM categories)")
+            c.execute("DELETE FROM meta WHERE key = ?", (BROUGHT_OVER,))
+            inbox = self._inbox(c)
+            if filed:
+                inbox.ask_again(filed, "Its category was removed with what came over")
+            inbox.recheck()
+            self.db.big_step(f"What came over from {source} comes back.")
+        log.info("Started over: what came over from %s is removed", source)
         return True
 
     def _trash_setup_folder(self):
@@ -2791,6 +2840,33 @@ class BudgetService:
             return None
         with self.turns.shared():
             return self.import_files(paths, archive=False)
+
+
+def _one_row_per_export(found):
+    """Onboarding's list, each file with `paths` (what importing its row imports): a loose YNAB Plan.csv and
+    Register.csv from one export (Safari unzipped it: the same "<plan> as of <date>" before " - Plan.csv" and
+    " - Register.csv") are one row, imported together, saying what the pair brings."""
+    pairs, out = {}, []
+    for item in found:
+        item["paths"] = [item["path"]]
+        m = re.fullmatch(r"(.+) - (plan|register)\.csv", item["filename"], re.I)
+        if item.get("format") == "ynab" and m:
+            key = m.group(1).casefold()
+            if key in pairs:
+                first = pairs[key]
+                first["paths"] += item["paths"]
+                first["filename"] = f"{m.group(1)} - Plan.csv, Register.csv"
+                useful = not (first.get("already_imported") and item.get("already_imported"))
+                bringing = any(i["brings"].startswith("Brings") for i in (first, item))
+                first["brings"] = ("Brings your categories, amounts and payees over" if bringing and any(
+                    "amounts" in i["brings"] for i in (first, item)) else item["brings"] if bringing
+                    else "Learns which payees go where")
+                first["already_imported"] = not useful
+                first["rows"] = first.get("rows", 0) + item.get("rows", 0)
+                continue
+            pairs[key] = item
+        out.append(item)
+    return out
 
 
 def _sha_or_none(path):

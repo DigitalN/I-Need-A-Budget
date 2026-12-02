@@ -107,14 +107,14 @@ def test_a_loose_plan_and_register_are_read_together_the_plan_first(app):
     register_ = write(app.test_downloads, "YNAB Export - Sample Plan as of 2026-12-16 1015 - Register.csv", register())
     plan = write(app.test_downloads, "YNAB Export - Sample Plan as of 2026-12-16 1015 - Plan.csv", PLAN)
     assert importer.detect(importer.read_text(plan)) == "ynab_plan"
-    listed = {f["filename"]: f for f in call(app, "scan_downloads")["files"]}
-    assert listed[plan.name]["brings"] == "Brings your categories and amounts over"
+    [row] = call(app, "scan_downloads")["files"]  # one row for the pair, imported together
+    assert row["brings"] == "Brings your categories, amounts and payees over" and len(row["paths"]) == 2
     out = call(app, "import_files", [str(register_), str(plan)])
     assert out["learnt"]["brought"] == "Brought over 1 category group, 1 category and 1 month of amounts from YNAB"
     assert names(app) == {"Groceries", "Income"}  # the plan's; the register's other categories only teach
     assert ("Sample Grocer", "Groceries", -8520, "ynab") in examples(app)
     assert call(app, "undo_step")["label"] == "Bring over from YNAB"
-    assert call(app, "scan_downloads")["files"][0]["already_imported"]  # nothing more to bring: unticked
+    assert call(app, "scan_downloads")["files"][0]["brings"] == "Learns which payees go where"  # what it'd do now
     assert register_.exists() and plan.exists()  # never moved
 
 

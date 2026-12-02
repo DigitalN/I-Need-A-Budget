@@ -334,8 +334,14 @@ All in `Application Files/`:
   (where it opens), Budget, Inbox, Transactions, Accounts, Subscriptions, Settings, plus
   first-run onboarding (its unnumbered "Coming from another budgeting app?" and Bring your budget
   over are `ob.ai`; YNAB or Actual Budget sets `ob.way`, for 1. Files' notice). Bring your budget over has
-  Back (to the question, the folder to the Trash as with Skip), and so has 1. Files until categories have come
-  over; the steps bar's dots go back to a step already reached, never ahead: each step's Continue does work).
+  Back (to the question, the folder to the Trash as with Skip), and so has 1. Files: once something has come
+  over it asks "Start over?" first (`service.start_over`, one big step: every category in your groups goes, with
+  its amounts, the kept months and what YNAB's and Actual's exports taught; the app's own categories stay, Interest
+  & Fees back where the app keeps it; what the app had filed in a removed category waits in the inbox again). On
+  1. Files old apps' exports are radios under "Your old budget" (one chosen when it's alone, else None until you
+  pick; a loose YNAB Plan.csv and Register.csv are one row), bank files checkboxes; a file dropped while setting
+  up redraws the step. The steps bar's dots go back to a step already reached, never ahead: each step's Continue
+  does work. The preview takes drops too: its script uploads them and it imports them as main.py's `_on_drop`).
 
 ## Key rules
 

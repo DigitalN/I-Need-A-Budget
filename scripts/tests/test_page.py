@@ -768,4 +768,21 @@ def test_the_steps_bar_goes_back_only_to_steps_reached():
     """Only a dot before the current step is clickable: each step's Continue does work (imports, balances)."""
     assert "${steps.map((s, i) => i < ob.step" in PAGE and 'data-ob="step" data-step="${i}"' in PAGE
     assert "ob.step = Math.min(ob.step, Number(btn.dataset.step)); ob.needCategory = false;" in PAGE
-    assert "${ob.files.brought_over ? '' : '<button class=\"btn\" data-ob=\"files-back\">Back</button>'}" in PAGE
+    assert '<button class="btn" data-ob="files-back">Back</button>' in PAGE  # always there: it asks once something came over
+
+
+def test_back_after_something_came_over_asks_before_starting_over():
+    assert "title: 'Start over?'" in PAGE and "await call('start_over');" in PAGE
+    assert "is removed: its categories, amounts and the payees it taught. Your bank files stay." in PAGE
+    assert "{ label: 'Keep it', value: 'keep' }, { label: 'Start over', value: 'over', primary: true }" in PAGE
+
+
+def test_old_budgets_are_radios_with_none_and_bank_files_keep_checkboxes():
+    assert '<h4 class="ob-sub">Your old budget</h4>' in PAGE and '<h4 class="ob-sub">Bank files</h4>' in PAGE
+    assert 'type="radio" name="ob-old" data-old="${i}"' in PAGE and 'data-old="" ${chosen === null' in PAGE
+    assert "const chosen = old.length === 1 && !old[0].f.already_imported ? old[0].i : null;" in PAGE
+    assert "ob.files.files[Number(picked.dataset.old)].paths" in PAGE  # a loose YNAB pair imports together
+
+
+def test_a_file_dropped_while_setting_up_redraws_its_step():
+    assert "if (!$('#onboard').hidden && !ob.ai && !payload.auto) {" in PAGE

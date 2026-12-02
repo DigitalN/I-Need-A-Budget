@@ -59,6 +59,14 @@ SHIM = ("<script>(() => {"
         # main.py's events (window.appEvent), asked for every second
         "const events = setInterval(() => fetch('/events').then(r => r.json()).then(list => list.forEach(([n, p]) => "
         "window.appEvent && window.appEvent(n, p))).catch(() => clearInterval(events)), 1000);"
+        # main.py's _on_drop: files dropped on the page are sent to the preview, which imports them
+        "document.addEventListener('dragover', e => e.preventDefault());"
+        "document.addEventListener('drop', async e => { e.preventDefault();"
+        "const files = await Promise.all([...e.dataTransfer.files].map(async f => {"
+        "const bytes = new Uint8Array(await f.arrayBuffer()); let text = '';"
+        "for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));"
+        "return {name: f.name, data: btoa(text)}; }));"
+        "if (files.length) post('/drop', {files}); });"
         "})();</script>\n")
 
 
@@ -172,6 +180,22 @@ def main():
             return None
         return lines[0].strip()
 
+    def dropped(files):
+        """As main.py's _on_drop: the dropped files are imported (saved first in a folder of the preview's own,
+        as the browser doesn't say where they are), and the page hears it as the `imported` event."""
+        import base64
+
+        folder = data / "dropped" / time.strftime("%Y-%m-%d %H%M%S")
+        folder.mkdir(parents=True, exist_ok=True)
+        paths = []
+        for f in files:
+            path = folder / Path(str(f.get("name") or "file")).name
+            path.write_bytes(base64.b64decode(f.get("data") or ""))
+            paths.append(str(path))
+        outcome = service.dispatch("import_files", [paths])
+        events.append(["imported", outcome.get("result") or {"error": outcome.get("error")}])
+        return True
+
     def quit_now(server):
         watching.clear()
         service.budget_folder_at_quit()
@@ -210,6 +234,8 @@ def main():
                 result = service.budget_folder_look(now=True)
             elif self.path == "/quit":
                 result = quit_now(self.server)
+            elif self.path == "/drop":
+                result = dropped(request.get("files") or [])
             else:
                 return self._send(404, "Not found", "text/plain")
             self._send(200, json.dumps(result), "application/json")
