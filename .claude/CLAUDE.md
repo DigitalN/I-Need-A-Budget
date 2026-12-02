@@ -332,15 +332,16 @@ All in `Application Files/`:
   `scripts/tests/test_setup_with_ai.py` puts the shipped instructions' example through `read`.
 - `index.html`: the whole interface, vanilla JS, no external resources. Pages: Dashboard
   (where it opens), Budget, Inbox, Transactions, Accounts, Subscriptions, Settings, plus
-  first-run onboarding (its unnumbered "Coming from another budgeting app?" and Bring your budget
-  over are `ob.ai`; YNAB or Actual Budget sets `ob.way`, for 1. Files' notice). Bring your budget over has
-  Back (to the question, the folder to the Trash as with Skip), and so has 1. Files: once something has come
-  over it asks "Start over?" first (`service.start_over`, one big step: every category in your groups goes, with
+  first-run onboarding (its unnumbered screens are `ob.ai`: "Coming from another budgeting app?" ('ask'),
+  "Bring your budget over from YNAB or Actual Budget" ('export': a radio per export, Bring it over waits for a
+  pick, Back to the question, Use an AI assistant for YNAB's targets) and the AI assistant's Bring your budget
+  over ('wait')). Bring your budget over has
+  Back (to the question, the folder to the Trash as with Skip), and so has 1. Files (bank files only): once
+  something has come over it asks "Start over?" first (`service.start_over`, one big step: every category in your groups goes, with
   its amounts, the kept months and what YNAB's and Actual's exports taught; the app's own categories stay, Interest
-  & Fees back where the app keeps it; what the app had filed in a removed category waits in the inbox again). On
-  1. Files old apps' exports are radios under "Your old budget" (one chosen when it's alone, else None until you
-  pick; a loose YNAB Plan.csv and Register.csv are one row), bank files checkboxes; a file dropped while setting
-  up redraws the step. The steps bar's dots go back to a step already reached, never ahead: each step's Continue
+  & Fees back where the app keeps it; what the app had filed in a removed category waits in the inbox again). A
+  loose YNAB Plan.csv and Register.csv are one row (`_one_row_per_export`); a file dropped while setting up
+  redraws the step. The steps bar's dots go back to a step already reached, never ahead: each step's Continue
   does work. The preview takes drops too: its script uploads them and it imports them as main.py's `_on_drop`).
 
 ## Key rules
@@ -555,10 +556,15 @@ All in `Application Files/`:
   Actual Budget, which leads to 1. Files with a notice; Another app or a spreadsheet, the assistant;
   No, start from scratch), only while setting up, once a new budget is started in its folder (not
   after Open my budget), and at every launch until setup's finished, unless categories have come
-  over (meta `brought_over`, from either way). **The one rule** (`service._bringing`): an export
-  brings categories and amounts only while setting up and while the budget has no category of
-  yours; otherwise it only teaches payees (so an export after a setup file, or twice, never
-  doubles them). An export with a plan goes in with its payee learning as one big step
+  over (meta `brought_over`, from either way). **The one rule** (`service._bringing`, "yes", "ask" or
+  "no"): while setting up, an export (or a setup file) brings its categories and amounts when the
+  budget has no category of yours; with categories of yours (the starter set, ones you made, an
+  earlier import's) it asks first, "Use YNAB's categories?" ("Use your setup file's categories?"):
+  Use them replaces yours (Start over's removal, `_remove_yours`, then the bring-over, one big step
+  "Bring over from YNAB", undo text "YNAB's categories are deleted, and yours come back."); Keep mine
+  only teaches payees (a setup file is set aside: its folder to the Trash). `import_files` answers
+  `ask_replace` and imports nothing until it's called again with `replace`; `look_for_setup_file`
+  answers state "replace". After setting up an export only teaches, never asking. An export with a plan goes in with its payee learning as one big step
   (`_bring_exports`); without one (YNAB's All Accounts export, Actual's CSV) it makes the categories
   its transactions name under the same rule. The assistant gets only `Set up with AI` in the budget
   folder; budget_folder.py never looks inside it (it reads only `*.inab` at the top, and moves only

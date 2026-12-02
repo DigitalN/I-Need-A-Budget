@@ -354,24 +354,39 @@ def test_names_this_budget_keeps_for_itself_are_problems(ai):
                                 'budget, which the app makes from the card\'s bank file.']
 
 
-def test_it_goes_after_groups_of_yours_before_the_cards_and_uses_what_has_its_name(ai):
+def test_a_setup_file_with_categories_of_yours_asks_before_replacing_them(ai):
+    """Decided on #212's third round: the starter set, ones you made, an earlier import's: a setup file arriving asks
+    "Use your setup file's categories?" first. Use them replaces yours in one step; ⌘Z brings yours back."""
     import ledger
     gid = call(ai, "add_group", "Mine")
-    call(ai, "add_category", gid, "groceries")
-    hidden = call(ai, "add_category", gid, "Rent")
-    call(ai, "set_category_hidden", hidden, True)
+    call(ai, "add_category", gid, "Groceries")
+    call(ai, "add_category", gid, "Mine Only")
     with ai.db.write() as c:
         ledger.debt_group(c)
     call(ai, "setup_with_ai")
     write_setup(ai, good())
-    call(ai, "look_for_setup_file")
-    assert [name for name, _ in tree(ai)] == ["Mine", "Bills", "Everyday", "Debt Payments", "Income"]
-    cats = {c["name"]: c for g in call(ai, "categories") for c in g["categories"]}
-    assert "Groceries" not in cats and cats["groceries"]["id"] in [c["id"] for g in call(ai, "categories")
-                                                                    if g["name"] == "Everyday" for c in g["categories"]]
-    assert cats["groceries"]["monthly_budget"] == 60000
-    assert cats["Rent"]["id"] == hidden and not cats["Rent"]["hidden"]
-    assert dict(tree(ai))["Mine"] == []
+    look = call(ai, "look_for_setup_file")
+    assert look["state"] == "replace" and look["source"] == "YNAB"
+    assert [name for name, _ in tree(ai)] == ["Mine", "Debt Payments"]  # nothing changed until you answer
+    out = ai.dispatch("look_for_setup_file", {"replace": True})
+    assert out["result"]["state"] == "taken"
+    assert tree(ai) == [("Bills", ["Rent"]), ("Everyday", ["Groceries", "Vacation"]), ("Debt Payments", []),
+                        ("Income", ["Income"])]
+    step = call(ai, "undo_step")
+    assert step == {"step": out["step"], "label": "Bring over from YNAB", "big": True,
+                    "undoes": "YNAB's categories are deleted, and yours come back."}
+    call(ai, "undo")
+    assert dict(tree(ai))["Mine"] == ["Groceries", "Mine Only"]
+
+
+def test_keep_mine_sets_the_setup_file_aside(ai):
+    call(ai, "use_starter_categories")
+    call(ai, "setup_with_ai")
+    write_setup(ai, good())
+    assert call(ai, "look_for_setup_file")["state"] == "replace"
+    call(ai, "skip_setup_with_ai")  # Keep mine: the folder to the Trash, and setup goes on
+    settle(ai)
+    assert not folder(ai).exists() and "Vacation" not in {n for _, cats in tree(ai) for n in cats}
 
 
 def test_interest_and_fees_becomes_the_apps_own(ai):

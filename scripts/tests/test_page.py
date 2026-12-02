@@ -733,7 +733,7 @@ def test_every_onboarding_action_is_handled():
     """Every data-ob button does something in onboardingAction (issue #212 added the AI assistant's)."""
     acts = set(re.findall(r'data-ob="([a-z-]+)"', PAGE))
     assert {"way-export", "ai-yes", "ai-no", "ai-notice", "ai-open", "ai-copy", "ai-copy-problems", "ai-skip",
-            "ai-back", "files-back", "step"} <= acts
+            "ai-back", "files-back", "step", "export-back", "export-rescan", "export-bring"} <= acts
     assert [a for a in acts if f"a === '{a}'" not in PAGE] == []
 
 
@@ -742,8 +742,10 @@ def test_the_ai_assistants_two_screens_say_what_the_issue_says():
                   "Bring your categories, amounts and payees over from its export.", "Another app or a spreadsheet",
                   "An AI assistant, like Claude, brings your categories and amounts over.", "No, start from scratch",
                   "YNAB's export doesn't have your targets. To bring them over as Budgeted amounts, use an AI assistant instead.",
-                  "Use an AI assistant", "Coming from YNAB or Actual Budget? Drop its export here too, and the app brings your "
-                  "categories, amounts and payees over. In YNAB: your plan's name → Export Plan. In Actual: Settings → Export data.",
+                  "Use an AI assistant", "Bring your budget over from YNAB or Actual Budget",
+                  "Download your old budget's export: in YNAB, your plan's name → Export Plan; in Actual, Settings → Export "
+                  "data. It shows below once it's in Downloads, or drop it on this window.", "No export in Downloads yet",
+                  "Bring it over",
                   "Bring your budget over",
                   "1. Open an AI assistant that can work with files on this computer, like Claude.",
                   "2. Give your AI access to edit this folder:", "3. Paste this in:", "Copy for your assistant", "Waiting for your assistant…",
@@ -759,9 +761,10 @@ def test_an_export_that_teaches_nothing_says_why_and_a_setup_files_toast_has_und
     assert "toast(look.message, { long: true, action: undoAction });" in PAGE
 
 
-def test_way_ones_notice_isnt_repeated_by_the_line_for_everyone_and_learnt_0_isnt_said():
-    assert "${ob.way === 'export' ? '' : `<p class=\"small muted\">Coming from YNAB or Actual Budget?" in PAGE
+def test_learnt_0_isnt_said_and_one_files_is_bank_files_only():
     assert "${r.learnt.examples ? ` · learnt ${plural(r.learnt.examples, 'example')}` : ''}" in PAGE
+    assert "Coming from YNAB or Actual Budget? Drop its export here too" not in PAGE  # the export has its own screen
+    assert "Your old budget" not in PAGE
 
 
 def test_the_steps_bar_goes_back_only_to_steps_reached():
@@ -777,12 +780,32 @@ def test_back_after_something_came_over_asks_before_starting_over():
     assert "{ label: 'Keep it', value: 'keep' }, { label: 'Start over', value: 'over', primary: true }" in PAGE
 
 
-def test_old_budgets_are_radios_with_none_and_bank_files_keep_checkboxes():
-    assert '<h4 class="ob-sub">Your old budget</h4>' in PAGE and '<h4 class="ob-sub">Bank files</h4>' in PAGE
-    assert 'type="radio" name="ob-old" data-old="${i}"' in PAGE and 'data-old="" ${chosen === null' in PAGE
-    assert "const chosen = old.length === 1 && !old[0].f.already_imported ? old[0].i : null;" in PAGE
-    assert "ob.files.files[Number(picked.dataset.old)].paths" in PAGE  # a loose YNAB pair imports together
+def test_the_export_screen_has_a_radio_per_export_and_waits_for_a_pick():
+    assert 'type="radio" name="ob-old" data-old="${i}"' in PAGE and 'data-old=""' not in PAGE  # no None
+    assert "const chosen = old.length === 1 ? old[0].i : null;" in PAGE
+    assert "data-ob=\"export-bring\" ${chosen === null ? 'disabled' : ''}" in PAGE
+    assert "importAsking(ob.files.files[Number(picked.dataset.old)].paths)" in PAGE  # a loose YNAB pair together
+
+
+def test_replacing_categories_of_yours_asks_first():
+    assert "`Use ${source}'s categories?`" in PAGE and "'Use your setup file\\'s categories?'" in PAGE
+    assert "Your budget has categories already." in PAGE and "replace them, with their amounts. Your bank files stay." in PAGE
+    assert "{ label: 'Keep mine', value: 'keep' }" in PAGE
+    assert "if (payload.ask_replace) {" in PAGE and "if (look.state === 'replace'" in PAGE
 
 
 def test_a_file_dropped_while_setting_up_redraws_its_step():
-    assert "if (!$('#onboard').hidden && !ob.ai && !payload.auto) {" in PAGE
+    assert "if (!$('#onboard').hidden && (!ob.ai || ob.ai === 'export') && !payload.auto) {" in PAGE
+
+
+def test_the_page_script_parses():
+    """A brace left out once stopped every page (the third round of #212): node reads the whole script."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        import pytest
+        pytest.skip("node isn't installed")
+    script = "\n".join(re.findall(r"<script>([\s\S]*?)</script>", PAGE))
+    subprocess.run([node, "-e", "new Function(require('fs').readFileSync(0, 'utf8'))"], input=script, text=True,
+                   check=True)

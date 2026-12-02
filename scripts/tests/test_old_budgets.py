@@ -225,7 +225,7 @@ def ynab_zip(folder, rows=ROWS):
 def test_the_same_export_twice_brings_nothing_twice(app):
     path = ynab_zip(app.test_downloads)
     assert call(app, "import_files", [str(path)])["learnt"]["brought"]
-    again = call(app, "import_files", [str(path)])["learnt"]
+    again = call(app, "import_files", replace=False, paths=[str(path)])["learnt"]
     assert again["brought"] is None and again["examples"] == 0
     assert tree(app) == [("Bills", ["Rent"]), ("Everyday", ["Groceries", "Fun"]), ("Income", ["Income"])]
 
@@ -237,7 +237,7 @@ def test_an_export_after_a_setup_file_only_teaches(app, tmp_path_factory):
     from test_setup_with_ai import good, write_setup
     write_setup(app, good())
     assert call(app, "look_for_setup_file")["state"] == "taken"
-    out = call(app, "import_files", [str(ynab_zip(app.test_downloads))])
+    out = call(app, "import_files", replace=False, paths=[str(ynab_zip(app.test_downloads))])
     assert out["learnt"]["brought"] is None
     assert tree(app) == [("Bills", ["Rent"]), ("Everyday", ["Groceries", "Vacation"]), ("Income", ["Income"])]
     assert out["learnt"]["examples"] == 1  # Groceries is there: its payee is learnt
@@ -378,3 +378,45 @@ def test_a_loose_ynab_plan_and_register_are_one_row_on_onboardings_list(app):
     [row] = call(app, "scan_downloads")["files"]
     assert row["filename"] == "YNAB Export - Sample Plan as of 2026-12-16 1015 - Plan.csv, Register.csv"
     assert len(row["paths"]) == 2 and row["brings"] == "Brings your categories, amounts and payees over"
+
+
+
+# ── categories of yours: asked first (#212's third round) ──
+
+def test_with_the_starter_set_an_export_asks_and_use_replaces_them(app):
+    """The maintainer's path: Use a starter set, back to 1. Files, then YNAB's export."""
+    call(app, "use_starter_categories")
+    path = str(ynab_zip(app.test_downloads))
+    asked = call(app, "import_files", [path])
+    assert asked["ask_replace"] == {"source": "YNAB", "paths": [path]} and asked["learnt"] is None
+    assert "Emergency Fund" in {n for _, cats in tree(app) for n in cats}  # nothing done until you answer
+    out = app.dispatch("import_files", {"paths": [path], "replace": True})
+    assert out["result"]["learnt"]["brought"].startswith("Brought over 2 category groups")
+    assert tree(app) == [("Bills", ["Rent"]), ("Everyday", ["Groceries", "Fun"]), ("Income", ["Income"])]
+    step = call(app, "undo_step")
+    assert step["label"] == "Bring over from YNAB" and step["big"]
+    assert step["undoes"] == "YNAB's categories are deleted, and yours come back."
+    call(app, "undo")
+    assert "Emergency Fund" in {n for _, cats in tree(app) for n in cats} and "Fun" not in {n for _, c in tree(app) for n in c}
+
+
+def test_with_the_starter_set_keep_mine_only_teaches(app):
+    call(app, "use_starter_categories")
+    before = tree(app)
+    out = call(app, "import_files", paths=[str(ynab_zip(app.test_downloads))], replace=False)
+    assert out["learnt"]["brought"] is None and tree(app) == before
+    assert call(app, "bootstrap")["undo"] == "Learn from YNAB"
+
+
+def test_an_export_dropped_on_one_files_with_categories_of_yours_asks(app):
+    """main.py's _on_drop calls import_files with no answer: the page asks, then imports again with it."""
+    gid = call(app, "add_group", "Mine")
+    call(app, "add_category", gid, "Mine Only")
+    out = call(app, "import_files", [str(actual_zip(app.test_downloads))])
+    assert out["ask_replace"]["source"] == "Actual Budget" and out["results"] == []
+
+
+def test_after_setup_an_export_never_asks(app):
+    finish_setup(app, "2026-12")
+    out = call(app, "import_files", [str(ynab_zip(app.test_downloads))])
+    assert "ask_replace" not in out and out["learnt"]["brought"] is None

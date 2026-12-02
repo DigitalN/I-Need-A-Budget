@@ -69,7 +69,7 @@ def test_ynabs_register_in_its_zip_teaches_only_categories_the_budget_has(app):
     categories(app, {"Everyday": ["Groceries"], "Bills": ["Household"]})
     before = names(app)
     path = ynab_zip(app.test_downloads)
-    out = call(app, "import_files", [str(path)])
+    out = call(app, "import_files", replace=False, paths=[str(path)])
     # Each split line teaches; transfers, the starting balance and Credit Card Payments don't; Ready to Assign is
     # Income; Movies isn't in the budget, so it's skipped, never made.
     assert examples(app) == YNAB_LEARNT
@@ -85,13 +85,13 @@ def test_ynabs_register_loose_and_with_a_decimal_comma(app):
     categories(app, {"Everyday": ["Groceries"], "Bills": ["Household"]})
     loose = write(app.test_downloads, "YNAB Export - Sample Plan as of 2026-12-16 1015 - Register.csv", register())
     assert importer.detect(importer.read_text(loose)) == "ynab"
-    call(app, "import_files", [str(loose)])
+    call(app, "import_files", replace=False, paths=[str(loose)])
     assert examples(app) == YNAB_LEARNT
     comma = write(app.test_downloads, "Euro - Register.csv", register(comma=True))
     parsed = importer.parse(comma)
     assert parsed.format == "ynab"
     assert [r["amount"] for r in parsed.actual_rows][:4] == [-8520, -4000, -1250, 150000]
-    assert call(app, "import_files", [str(comma)])["learnt"]["examples"] == 0  # the same rows: nothing twice
+    assert call(app, "import_files", replace=False, paths=[str(comma)])["learnt"]["examples"] == 0  # the same rows: nothing twice
 
 
 def test_day_first_dates_are_read_day_first():
@@ -109,20 +109,21 @@ def test_a_loose_plan_and_register_are_read_together_the_plan_first(app):
     assert importer.detect(importer.read_text(plan)) == "ynab_plan"
     [row] = call(app, "scan_downloads")["files"]  # one row for the pair, imported together
     assert row["brings"] == "Brings your categories, amounts and payees over" and len(row["paths"]) == 2
-    out = call(app, "import_files", [str(register_), str(plan)])
+    out = call(app, "import_files", replace=False, paths=[str(register_), str(plan)])
     assert out["learnt"]["brought"] == "Brought over 1 category group, 1 category and 1 month of amounts from YNAB"
     assert names(app) == {"Groceries", "Income"}  # the plan's; the register's other categories only teach
     assert ("Sample Grocer", "Groceries", -8520, "ynab") in examples(app)
     assert call(app, "undo_step")["label"] == "Bring over from YNAB"
-    assert call(app, "scan_downloads")["files"][0]["brings"] == "Learns which payees go where"  # what it'd do now
+    # Bringing it again asks "Use YNAB's categories?" (categories of yours now): it can still bring them.
+    assert call(app, "scan_downloads")["files"][0]["brings"] == "Brings your categories, amounts and payees over"
     assert register_.exists() and plan.exists()  # never moved
 
 
 def test_learning_the_same_export_twice_learns_nothing_more(app):
     categories(app, {"Everyday": ["Groceries"], "Bills": ["Household"]})
     path = ynab_zip(app.test_downloads)
-    call(app, "import_files", [str(path)])
-    again = call(app, "import_files", [str(path)])["learnt"]
+    call(app, "import_files", replace=False, paths=[str(path)])
+    again = call(app, "import_files", replace=False, paths=[str(path)])["learnt"]
     assert (again["examples"], again["already_learnt"]) == (0, 4)
     assert len(examples(app)) == 4
 
@@ -181,7 +182,7 @@ def actual_zip(folder, name="2026-12-16-Sample Budget.zip"):
 def test_actuals_export_zip_is_read_from_a_copy_read_only(app):
     categories(app, {"Everyday": ["Groceries"]})
     path = actual_zip(app.test_downloads)
-    out = call(app, "import_files", [str(path)])
+    out = call(app, "import_files", replace=False, paths=[str(path)])
     # Deleted, off-budget, transfer, starting-balance and parent rows teach nothing; a merged category and payee are
     # read through their mappings; Paycheque is income; the split line in Movies is skipped (not in the budget).
     learnt = examples(app)
@@ -191,7 +192,7 @@ def test_actuals_export_zip_is_read_from_a_copy_read_only(app):
     assert "Movies" not in names(app) and "Paycheque" not in names(app)
     assert call(app, "bootstrap")["undo"] == "Learn from Actual"
     assert path.exists()
-    assert call(app, "import_files", [str(path)])["learnt"]["examples"] == 0
+    assert call(app, "import_files", replace=False, paths=[str(path)])["learnt"]["examples"] == 0
 
 
 def test_the_zips_bank_text_is_imported_description_else_the_payee_never_the_notes(tmp_path):
@@ -225,7 +226,7 @@ Sample Chequing,2026-12-13,Sample Bakery,2%  SQ *SAMPLE BAKERY CALGARY AB Fast F
 
 def test_actuals_csv_with_the_persons_own_notes_learns_the_payees(app):
     categories(app, {"Everyday": ["Groceries"]})
-    call(app, "import_files", [str(write(app.test_downloads, "Actual export.csv", TAGGED_CSV))])
+    call(app, "import_files", replace=False, paths=[str(write(app.test_downloads, "Actual export.csv", TAGGED_CSV))])
     payees = {e[0] for e in examples(app)}
     assert "Sample Grocer" in payees and not any("party" in p.lower() or "groceries" == p.lower() for p in payees)
     assert any("Bakery" in p for p in payees)  # SimpleFIN's text, read as the bank's
@@ -235,7 +236,7 @@ def test_a_zip_that_isnt_an_export_says_so(app):
     path = app.test_downloads / "photos.zip"
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("photo.txt", "not an export")
-    out = call(app, "import_files", [str(path)])
+    out = call(app, "import_files", replace=False, paths=[str(path)])
     assert out["errors"] == [{"filename": "photos.zip", "error": "This zip isn't a YNAB or Actual Budget export."}]
 
 
@@ -268,13 +269,13 @@ Sample Chequing,2026-12-13,Sample Employer,SAMPLE EMPLOYER PAYROLL,Income,Payche
 
 
 def test_actuals_csv_makes_its_categories_until_the_budget_has_one_of_yours(app):
-    out = call(app, "import_files", [str(write(app.test_downloads, "Actual export.csv", ACTUAL_CSV))])
+    out = call(app, "import_files", replace=False, paths=[str(write(app.test_downloads, "Actual export.csv", ACTUAL_CSV))])
     assert out["learnt"]["categories_created"] == ["Groceries", "Movies", "Paycheque"]
 
 
 def test_actuals_csv_only_teaches_once_the_budget_has_a_category_of_yours(app):
     categories(app, {"Everyday": ["Groceries"]})
-    out = call(app, "import_files", [str(write(app.test_downloads, "Actual export.csv", ACTUAL_CSV))])
+    out = call(app, "import_files", replace=False, paths=[str(write(app.test_downloads, "Actual export.csv", ACTUAL_CSV))])
     assert out["learnt"]["categories_created"] == [] and out["learnt"]["skipped"] == 1
     assert [e[1:] for e in examples(app)] == [("Income", 150000, "actual"), ("Groceries", -8520, "actual")]
     assert "Movies" not in names(app)
@@ -282,7 +283,7 @@ def test_actuals_csv_only_teaches_once_the_budget_has_a_category_of_yours(app):
 
 def test_two_exports_at_once_add_up_in_one_toast(app):
     categories(app, {"Everyday": ["Groceries"], "Bills": ["Household"]})
-    learnt = call(app, "import_files", [str(ynab_zip(app.test_downloads)), str(actual_zip(app.test_downloads))])["learnt"]
+    learnt = call(app, "import_files", replace=False, paths=[str(ynab_zip(app.test_downloads)), str(actual_zip(app.test_downloads))])["learnt"]
     assert learnt["filename"].count(".zip") == 2 and learnt["examples"] == len(examples(app))
 
 
@@ -291,7 +292,7 @@ def test_a_spreadsheet_isnt_called_a_zip(app):
     path = app.test_downloads / "Sample budget.xlsx"
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("xl/workbook.xml", "<workbook/>")
-    [error] = call(app, "import_files", [str(path)])["errors"]
+    [error] = call(app, "import_files", replace=False, paths=[str(path)])["errors"]
     assert "zip" not in error["error"]
 
 
@@ -299,18 +300,18 @@ def test_ynabs_register_makes_its_categories_until_the_budget_has_one_of_yours(a
     """Decided on #212: any old app's export makes the categories its transactions name while there are none of
     yours. Ready to Assign is Income; card payments, transfers and starting balances make nothing."""
     all_accounts = write(app.test_downloads, "All Accounts.csv", register())  # no plan: YNAB's All Accounts export
-    out = call(app, "import_files", [str(all_accounts)])
+    out = call(app, "import_files", replace=False, paths=[str(all_accounts)])
     assert out["learnt"]["categories_created"] == ["Groceries", "Household", "Movies"] and not out["learnt"]["brought"]
     groups = {g["name"]: [c["name"] for c in g["categories"]] for g in call(app, "categories")}
     assert groups == {"Everyday": ["Groceries"], "Bills": ["Household"], "Fun": ["Movies"], "Income": ["Income"]}
     assert ("Sample Employer", "Income", 150000, "ynab") in examples(app)
     assert call(app, "undo_step")["undoes"].endswith("The 3 categories it made are deleted.")
-    again = call(app, "import_files", [str(actual_zip(app.test_downloads))])["learnt"]  # now there are yours
+    again = call(app, "import_files", replace=False, paths=[str(actual_zip(app.test_downloads))])["learnt"]  # now there are yours
     assert again["categories_created"] == []
 
 
 def test_actuals_zip_brings_its_plan_over_while_the_budget_has_no_category_of_yours(app):
-    out = call(app, "import_files", [str(actual_zip(app.test_downloads))])
+    out = call(app, "import_files", replace=False, paths=[str(actual_zip(app.test_downloads))])
     # The plan's categories (the deleted Old Food and the income ones left out); the split line in Movies teaches it.
     assert out["learnt"]["brought"].startswith("Brought over 1 category group and 2 categories from Actual Budget")
     assert out["learnt"]["categories_created"] == []

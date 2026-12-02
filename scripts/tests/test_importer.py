@@ -122,7 +122,7 @@ def test_learning_from_actual_matches_renamed_categories(app):
     ids = categories(app, {"Every Day Spending": ["Eating Out"]})
     call(app, "rename_category", ids["Eating Out"], "Food")
     path = write(app.test_downloads, "Actual export.csv", ACTUAL)
-    out = call(app, "import_files", [str(path)])
+    out = call(app, "import_files", replace=False, paths=[str(path)])
     assert out["learnt"]["examples"] == 2  # "Eating Out" is Food now
     # The budget has a category of yours, so Actual's CSV only teaches (issue #212): Phone isn't made.
     assert out["learnt"]["categories_created"] == [] and out["learnt"]["skipped"] == 1
