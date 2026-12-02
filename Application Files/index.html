@@ -3518,6 +3518,7 @@ async function renderOnboarding() {
     body = `<h3>3. Balances</h3>
       <p class="muted">${[fromFiles && 'The balances from your files are filled in: change one only if it\'s wrong.',
         others && (fromFiles ? 'For the others, enter what your bank shows now.' : 'Enter what your bank shows now for each account.')].filter(Boolean).join(' ')}</p>
+      ${ob.results ? `<div class="notice info" style="margin-bottom:12px">${esc(ob.results)}</div>` : ''}
       <div class="card">${state.accounts.map(a => `<div class="settings-row"><div class="what"><b>${esc(a.name)}</b><span>${fromFile(a)
           ? `${a.is_debt ? 'Amount owing' : 'Balance'} on ${dayYear(a.balance_date)}, from your file`
           : `${a.is_debt ? 'Amount owing (the balance on the card)' : 'Balance'}${a.last_date ? ` · transactions up to ${dayYear(a.last_date)}` : ''}`}</span></div>
@@ -3528,6 +3529,7 @@ async function renderOnboarding() {
     ob.start = ob.start || os.suggested_start;
     body = `<h3>4. When should the budget start?</h3>
       <p class="muted">Pick the first month to budget. Everything before it stays as history: it's what the app learns from and how it knows what each category usually costs. Starting a few months back means you can catch up those months in one click instead of starting from scratch.</p>
+      ${ob.results ? `<div class="notice info" style="margin-bottom:12px">${esc(ob.results)}</div>` : ''}
       <div class="card"><div class="settings-row"><div class="what"><b>Start in</b><span>Suggested: ${monthLong(os.suggested_start)}, the first month every account has complete data for.</span></div>
         <select id="ob-start">${os.months.map(m => `<option value="${m}" ${m === ob.start ? 'selected' : ''}>${monthLong(m)}</option>`).join('')}</select></div></div>
       <p class="small muted" id="ob-assigned">${esc(assignedFrom(os, ob.start))}</p>

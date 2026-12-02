@@ -902,3 +902,15 @@ def test_a_step_says_what_it_did_once():
 def test_no_start_from_scratch_says_choose_like_the_other_rows():
     assert '<button class="btn" data-ob="ai-no">Choose</button>' in PAGE
     assert "'Use your setup file\\'s categories'" in PAGE and "'Your setup file\\'s'" in PAGE
+
+
+def test_every_setup_screen_shows_what_a_drop_did():
+    """A file dropped while setting up says so in a notice (ob.results), not a toast: every screen draws it, or a drop
+    on 3. Balances or 4. Start said nothing (the review of #212's validation, part 2)."""
+    start = PAGE.index("async function renderOnboarding() {")
+    body = PAGE[start:PAGE.index("  root.innerHTML = `<div class=\"inner\">${head}${body}</div>`;", start)]
+    screens = re.split(r"\n  (?:if|\} else if|\} else) ", body)[1:]
+    named = {re.search(r"<h3>([^<]+)</h3>", s).group(1): s for s in screens if "<h3>" in s}
+    for title in ("Coming from another budgeting app?", "Bring your budget over from YNAB or Actual Budget",
+                  "1. Bring in your bank files", "2. Your categories", "3. Balances", "4. When should the budget start?"):
+        assert "esc(ob.results)" in named[title], title
