@@ -236,8 +236,10 @@ All in `Application Files/`:
   Actual's export zip, whose `db.sqlite` is copied out and opened read-only (the bank's text is
   `imported_description`, else the payee, never the notes), and YNAB's `… - Register.csv`, in its
   zip or loose; YNAB's `Plan.csv` is ignored: it's the AI assistant's). `learn_from_export`
-  teaches only categories the budget has (by name and old names); only Actual's CSV makes the
-  ones it lacks, and only until there's a category of yours (issue #212). Account matching and fingerprint dedup; it only adds rows, whose ids then
+  makes the categories an export names, in their groups (Ready to Assign and income categories are
+  the app's Income; card payments and transfers are skipped), until the budget has a category of
+  yours; after that it teaches only categories the budget has, by name and old names (decided on
+  #212). Account matching and fingerprint dedup; it only adds rows, whose ids then
   arrive in the inbox (`Inbox.arrive`), and notes every transaction each file has
   (`import_rows`, for Remove import). Its docstring has the rules.
 - `csvlayout.py`: pure. Any bank's CSV: spots a table of dates and amounts (skipping a

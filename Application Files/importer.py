@@ -27,12 +27,12 @@ Formats (detected from the content, not the file name):
 - Exports of the person's old budgeting app, never imported as transactions, only learnt from:
   which payees went in which category (`learn_from_export()`). Actual Budget's transaction CSV
   (`Account,Date,Payee,Notes,Category_Group,Category,Amount`; its Notes are the bank's text only
-  when SimpleFIN's), which also makes its categories until the budget has one of yours; Actual's
-  export zip (`db.sqlite` + `metadata.json`, read from a copy, read-only; the bank's text is
-  `imported_description`, else the payee, never the notes); YNAB's register (`… - Register.csv`, in YNAB's export zip or loose, as Safari
-  unzips downloads; tab-separated for a currency written with a decimal comma). YNAB's `Plan.csv`
-  is the AI assistant's (issue #212): the app ignores it. Exports teach only categories the budget
-  has, by name and old names.
+  when SimpleFIN's); Actual's export zip (`db.sqlite` + `metadata.json`, read from a copy,
+  read-only; the bank's text is `imported_description`, else the payee, never the notes); YNAB's
+  register (`… - Register.csv`, in YNAB's export zip or loose, as Safari unzips downloads; tab-separated for a currency written with a decimal comma). YNAB's `Plan.csv`
+  is the AI assistant's (issue #212): the app ignores it. Until the budget has a category of yours an
+  export makes the categories it names; after that it teaches only categories the budget has, by
+  name and old names.
 
 Which account: from what the file says (see each format; an account number counts by its whole
 number first, then its last four digits, and only for an account of the same sort (card or bank
@@ -100,6 +100,7 @@ from pathlib import Path
 import banks
 import csvlayout
 import ledger
+import setup_file
 import transfers
 from payees import ADDED_HALF, ADJUSTMENT, describe, transaction_hint
 from util import day_before, money, parse_date, short_day, to_cents
@@ -1050,12 +1051,13 @@ def _parse_zip(path):
 # its parent's.
 _ACTUAL_ROWS = """
 SELECT t.date, t.amount, t.imported_description, p.name AS payee, p.transfer_acct,
-       c.name AS category, c.is_income, a.name AS account
+       c.name AS category, c.is_income, g.name AS grp, a.name AS account
 FROM transactions t
 JOIN accounts a ON a.id = t.acct
 LEFT JOIN transactions parent ON parent.id = t.parent_id
 LEFT JOIN category_mapping cm ON cm.id = t.category
 LEFT JOIN categories c ON c.id = COALESCE(cm.transferId, t.category)
+LEFT JOIN category_groups g ON g.id = c.cat_group
 LEFT JOIN payee_mapping pm ON pm.id = COALESCE(t.description, parent.description)
 LEFT JOIN payees p ON p.id = COALESCE(pm.targetId, t.description, parent.description)
 WHERE t.tombstone = 0 AND t.isParent = 0 AND a.offbudget = 0 AND COALESCE(t.starting_balance_flag, 0) = 0
@@ -1075,7 +1077,7 @@ def _parse_actual_db(path):
     except sqlite3.Error as e:
         raise ImportError_(f"This Actual Budget export's database isn't one the app can read ({e}).") from None
     out = []
-    for day, amount, imported, payee, transfer, category, income, account in rows:
+    for day, amount, imported, payee, transfer, category, income, group, account in rows:
         if transfer or not category:
             continue
         try:
@@ -1084,7 +1086,7 @@ def _parse_actual_db(path):
             continue
         description = (imported or "").strip() or (payee or "")  # its notes are the person's own
         out.append({"date": when, "amount": int(amount or 0), "payee": payee or "", "description": description,
-                    "group": "", "category": category, "account": account or "", "income": bool(income)})
+                    "group": group or "", "category": category, "account": account or "", "income": bool(income)})
     return Parsed("actual", actual_rows=out, kind="actual_db")
 
 
@@ -1619,15 +1621,16 @@ def learn_from_export(conn, parsed):
 
     Categories are matched by name, including names they used to have (so renaming "Eating Out" to "Food" here
     still matches the export's "Eating Out"); a card's payment category never. Income (YNAB's `Inflow: Ready to
-    Assign`, Actual's income categories) teaches the app's own Income. Only Actual's transaction CSV makes the
-    categories a budget doesn't have, and only until it has one of yours (issue #212): YNAB's register and Actual's
-    export zip only teach, so the hidden categories a setup file left behind don't come back; the rows naming one
-    the budget doesn't have are skipped. Each example once, by its own `source` ('ynab' or 'actual').
+    Assign`, Actual's income categories) teaches the app's own Income. Until the budget has a category of yours, an
+    export makes the categories its transactions name, in their groups (decided on #212; never in a group the app
+    keeps for itself, like YNAB's Hidden Categories: setup_file.RESERVED_GROUPS); after that it only teaches, and
+    the rows naming a category the budget doesn't have are skipped, so the categories you left out don't come back.
+    Card payments and transfers between accounts never teach (the readers leave them out). Each example once, by its own `source` ('ynab' or 'actual').
     Returns {'examples': n (new ones), 'already_learnt': n, 'categories_created': [...], 'skipped': n}."""
     created, examples, already, skipped = [], 0, 0, 0
     seen = {}  # (payee, category, amount, date) → how many of those this file has had so far
     source = "ynab" if parsed.format == "ynab" else "actual"
-    make = parsed.kind == "actual" and not conn.execute(
+    make = not conn.execute(
         "SELECT 1 FROM categories c JOIN category_groups g ON g.id = c.group_id WHERE g.role = 'normal'").fetchone()
     income_id = ledger.income_category(conn)
     income_group = conn.execute("SELECT group_id FROM categories WHERE id = ?", (income_id,)).fetchone()["group_id"]
@@ -1642,7 +1645,7 @@ def learn_from_export(conn, parsed):
         if category_id is None and not make and group_name.lower() == "income":
             category_id = income_id  # Actual's CSV once it only teaches: its income group is the app's Income
         if category_id is None:
-            if not make:
+            if not make or (group_name.casefold() in setup_file.RESERVED_GROUPS and group_name.lower() != "income"):
                 skipped += 1
                 continue
             if group_name.lower() == "income":

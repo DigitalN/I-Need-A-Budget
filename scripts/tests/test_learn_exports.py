@@ -283,3 +283,35 @@ def test_a_spreadsheet_isnt_called_a_zip(app):
         z.writestr("xl/workbook.xml", "<workbook/>")
     [error] = call(app, "import_files", [str(path)])["errors"]
     assert "zip" not in error["error"]
+
+
+def test_ynabs_register_makes_its_categories_until_the_budget_has_one_of_yours(app):
+    """Decided on #212: any old app's export makes the categories its transactions name while there are none of
+    yours. Ready to Assign is Income; card payments, transfers and starting balances make nothing."""
+    out = call(app, "import_files", [str(ynab_zip(app.test_downloads))])
+    assert out["learnt"]["categories_created"] == ["Groceries", "Household", "Movies"]
+    groups = {g["name"]: [c["name"] for c in g["categories"]] for g in call(app, "categories")}
+    assert groups == {"Everyday": ["Groceries"], "Bills": ["Household"], "Fun": ["Movies"], "Income": ["Income"]}
+    assert ("Sample Employer", "Income", 150000, "ynab") in examples(app)
+    assert call(app, "undo_step")["undoes"].endswith("The 3 categories it made are deleted.")
+    again = call(app, "import_files", [str(actual_zip(app.test_downloads))])["learnt"]  # now there are yours
+    assert again["categories_created"] == []
+
+
+def test_actuals_zip_makes_its_categories_until_the_budget_has_one_of_yours(app):
+    out = call(app, "import_files", [str(actual_zip(app.test_downloads))])
+    # Paycheque is an income category (the app's Income) and Starting Balances never teaches.
+    assert out["learnt"]["categories_created"] == ["Groceries", "Movies"]
+    assert {g["name"]: [c["name"] for c in g["categories"]] for g in call(app, "categories")}["Everyday"] == \
+        ["Groceries", "Movies"]
+
+
+def test_a_group_the_app_keeps_for_itself_is_never_made():
+    rows = [("Sample Chequing", "12/15/2026", "Sample Gym", "Hidden Categories: Gym", "Hidden Categories", "Gym", "",
+             "$30.00", "$0.00")]
+    import db as database
+    import tempfile
+    from pathlib import Path
+    conn = database.Database(Path(tempfile.mkdtemp()) / "b.db").conn
+    learnt = importer.learn_from_export(conn, importer._parse_ynab(register(rows)))
+    assert learnt["categories_created"] == [] and learnt["skipped"] == 1
