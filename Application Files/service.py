@@ -296,7 +296,9 @@ class BudgetService:
             return {**item, "format": "csv", "needs_setup": needs, **self._csv_summary(path)}
         item.update(format=parsed.format)
         if parsed.format in importer.LEARNT_FORMATS:
-            item.update(rows=len(parsed.actual_rows),
+            with self.db.read() as c:
+                brings, useful = self._export_brings(c, parsed)
+            item.update(rows=len(parsed.actual_rows), brings=brings, already_imported=not useful,
                         account_name="YNAB export" if parsed.format == "ynab" else "Actual Budget export",
                         first_date=min((r["date"] for r in parsed.actual_rows), default=None),
                         last_date=max((r["date"] for r in parsed.actual_rows), default=None))
@@ -449,9 +451,10 @@ class BudgetService:
             except Exception as e:  # one odd file must not stop the others
                 log.warning("Couldn't read %s: %s", path.name, e, exc_info=True)
                 errors.append({"filename": path.name, "error": "Couldn't read this file. Details are in the log."})
-        # Learn from Actual first, then bank files oldest first, so refunds and transfers
-        # find what they belong to.
-        parsed_files.sort(key=lambda pf: (pf[1].format not in importer.LEARNT_FORMATS, pf[1].first_date or ""))
+        # Old apps' exports first (a YNAB plan before its register), then bank files oldest first, so refunds and
+        # transfers find what they belong to.
+        parsed_files.sort(key=lambda pf: (pf[1].format not in importer.LEARNT_FORMATS, pf[1].kind != "ynab_plan",
+                                          pf[1].first_date or ""))
         # The budget's currency (issue #76): until a file says one, the one most of these files' accounts say, set
         # straight away, whether or not those files then wait on a question (decided on #76's review: held back for
         # them, a file of the few could set it for good while they waited). Declining them later leaves it set.
@@ -476,24 +479,13 @@ class BudgetService:
             else:
                 needs_setup.append({"path": str(path), "filename": path.name, "needs": e.what})
         rechecked = 0
+        exports = [(path, parsed) for path, parsed in parsed_files if parsed.format in importer.LEARNT_FORMATS]
+        if exports:
+            learnt = self._bring_exports(exports)
+            rechecked += learnt.pop("rechecked")
         for path, parsed in parsed_files:
             in_downloads = path.resolve().parent == downloads
             if parsed.format in importer.LEARNT_FORMATS:
-                # One undo step: its examples and categories go with it, and so does what the re-check
-                # then categorized with them.
-                with self.db.write("Learn from YNAB" if parsed.format == "ynab" else "Learn from Actual") as c:
-                    outcome = importer.learn_from_export(c, parsed)
-                    again = self._inbox(c).recheck()
-                    rechecked += again
-                    made = outcome["categories_created"]
-                    undoes = f"What the app learnt from {path.name} is forgotten."
-                    if made:
-                        undoes += (" The category it made is deleted." if len(made) == 1
-                                   else f" The {len(made)} categories it made are deleted.")
-                    if again:
-                        undoes += f" {_count(again, 'transaction')} it categorized {'goes' if again == 1 else 'go'} back to the Inbox."
-                    self.db.big_step(undoes)
-                learnt = _add_learnt(learnt, {"filename": path.name, **outcome})
                 continue
             if budget is None and str(path) in ignored and any(part.currency for part in parsed.parts):
                 continue  # a file you said not to import never decides the currency: it waits until another does
@@ -530,6 +522,66 @@ class BudgetService:
             rechecked += self.recheck()
         return {"results": results, "learnt": learnt, "errors": errors, "needs_setup": needs_setup,
                 "skipped": skipped, "rechecked": rechecked, "counts": self.counts()}
+
+    def _bringing(self, c):
+        """Whether an old app's export brings categories over now (issue #212's one rule): only while setting up,
+        and only while the budget has no category of yours (so an export after a setup file, or the same export
+        twice, never doubles them). Otherwise it only teaches payees."""
+        onboarded = c.execute("SELECT value FROM meta WHERE key = 'onboarded'").fetchone()
+        return not (onboarded and onboarded["value"] == "1") and not c.execute(
+            "SELECT 1 FROM categories c JOIN category_groups g ON g.id = c.group_id WHERE g.role = 'normal'").fetchone()
+
+    def _bring_exports(self, exports):
+        """Old budgeting apps' exports, as one undo step, a big one: while the one rule allows (_bringing), the first
+        plan among them (YNAB's Plan.csv, Actual's db.sqlite) goes in as a setup file does (_bring_over, its figures
+        kept for Start budgeting); then every one's transactions teach payees, and without a plan make the categories
+        they name while the budget has none of yours. Never moved into Imported Files. Returns the import's
+        `learnt`, with `brought` (the toast's "Brought over …", or None) and `rechecked`."""
+        names = ", ".join(path.name for path, _ in exports)
+        with self.db.read() as c:
+            bringing = self._bringing(c)
+        setup = next((parsed.setup for _, parsed in exports if parsed.setup), None) if bringing else None
+        first = exports[0][1].format
+        label = f"Bring over from {setup.source}" if setup else ("Learn from YNAB" if first == "ynab" else "Learn from Actual")
+        learnt = None
+        with self.db.write(label) as c:
+            if setup:
+                self._bring_over(c, setup)
+            for path, parsed in exports:
+                outcome = importer.learn_from_export(c, parsed, make=bringing)
+                learnt = _add_learnt(learnt, {"filename": path.name, **outcome})
+            made = learnt["categories_created"]
+            if made and not c.execute("SELECT 1 FROM meta WHERE key = ?", (BROUGHT_OVER,)).fetchone():
+                # The question isn't asked again, and a setup file is ignored: categories came over.
+                c.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (BROUGHT_OVER, json.dumps(
+                    {"from": "YNAB" if first == "ynab" else "Actual Budget", "months": [], "categories": {}})))
+            again = self._inbox(c).recheck()
+            undoes = [f"The categories brought over from {setup.source} are deleted."] if setup else []
+            undoes.append(f"What the app learnt from {names} is forgotten.")
+            if made:
+                undoes.append("The category it made is deleted." if len(made) == 1
+                              else f"The {len(made)} categories it made are deleted.")
+            if again:
+                undoes.append(f"{_count(again, 'transaction')} it categorized {'goes' if again == 1 else 'go'} back "
+                              f"to the Inbox.")
+            self.db.big_step(" ".join(undoes))
+        learnt["brought"] = setup_file.brought_over(setup) if setup else None
+        if setup:
+            log.info("%s (%s)", learnt["brought"], names)
+        learnt["rechecked"] = again
+        return learnt
+
+    def _export_brings(self, c, parsed):
+        """What an old app's export brings, for onboarding's list: (words, whether it brings anything)."""
+        bringing, rows = self._bringing(c), bool(parsed.actual_rows)
+        if bringing and parsed.setup:
+            return ("Brings your categories, amounts and payees over" if rows
+                    else "Brings your categories and amounts over"), True
+        if bringing and rows:
+            return "Brings your categories and payees over", True
+        if rows:
+            return "Learns which payees go where", True
+        return "Your categories are in already", False
 
     def _import_one(self, path, parsed, archive, accounts=None, answers=None):
         """One bank file, in one change without a label: an import clears undo (db.write), and
@@ -1408,17 +1460,29 @@ class BudgetService:
         at = yours[-1] + 1 if yours else 0
         groups = {r["name"].casefold(): r["id"] for r in c.execute(
             "SELECT id, name FROM category_groups WHERE role = 'normal'")}
+        theirs = {r["name"].casefold() for r in c.execute("SELECT name FROM category_groups WHERE role != 'normal'")}
+        interest = c.execute("SELECT value FROM meta WHERE key = 'interest_category_id'").fetchone()
+        kept = {r["id"] for r in c.execute(  # the app's own, which an export's names step around (a setup file's are
+            "SELECT c.id FROM categories c JOIN category_groups g ON g.id = c.group_id "  # refused: _setup_problems)
+            "WHERE c.debt_account_id IS NOT NULL OR g.role != 'normal'")} - ({int(interest["value"])} if interest else set())
         figures = {}
         for g in setup.groups:
             gid = groups.get(g.name.casefold())
             if gid is None:
-                gid = c.execute("INSERT INTO category_groups (name, sort) VALUES (?, 0)", (g.name,)).lastrowid
+                name, n = g.name, 1
+                while name.casefold() in theirs | set(groups):
+                    n += 1
+                    name = f"{g.name} {n}"
+                gid = c.execute("INSERT INTO category_groups (name, sort) VALUES (?, 0)", (name,)).lastrowid
+                groups[name.casefold()] = gid
                 order.insert(at, gid)
                 at += 1
             ids = [r["id"] for r in c.execute("SELECT id FROM categories WHERE group_id = ? ORDER BY sort, id", (gid,))]
             for cat in g.categories:
                 found = next((r["id"] for r in c.execute("SELECT id, name FROM categories")
                               if r["name"].casefold() == cat.name.casefold()), None)
+                if found in kept:
+                    continue
                 if found is None:
                     cid = c.execute("INSERT INTO categories (group_id, name, monthly_budget, note) VALUES (?, ?, ?, ?)",
                                     (gid, cat.name, cat.budgeted, cat.note)).lastrowid

@@ -378,3 +378,46 @@ def test_a_copy_missing_something_else_says_its_damaged_not_webview2(monkeypatch
 
 def test_a_mac_can_always_draw_the_page():
     assert Mac().can_draw_the_page() is True
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' clipboard")
+def test_windows_copies_text_to_the_clipboard_for_real():
+    """Copy's last resort on Windows (issue #212), read back as Windows has it, emoji included."""
+    import ctypes
+    from ctypes import wintypes
+
+    text = "Read the instructions in Set up with AI 🙂"
+    Windows().copy_text(text)
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    user32.GetClipboardData.restype = wintypes.HANDLE
+    kernel32.GlobalLock.argtypes, kernel32.GlobalLock.restype = [wintypes.HGLOBAL], ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    assert user32.OpenClipboard(None)
+    try:
+        handle = user32.GetClipboardData(13)  # CF_UNICODETEXT
+        assert ctypes.wstring_at(kernel32.GlobalLock(handle)) == text
+        kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' Recycle Bin")
+def test_windows_moves_a_folder_to_the_recycle_bin_for_real(tmp_path):
+    """Never a dialog: one would keep the thread waiting, and the timeout makes that a failure, not a hang."""
+    import threading
+
+    folder = tmp_path / "Set up with AI"
+    folder.mkdir()
+    (folder / "Setup for I Need A Budget.json").write_text("{}", encoding="utf-8")
+    failed = []
+
+    def run():
+        try:
+            Windows().trash(folder)
+        except OSError as e:
+            failed.append(e)
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(30)
+    assert not thread.is_alive(), "the Recycle Bin is waiting on something: a dialog?"
+    assert failed == [] and not folder.exists()

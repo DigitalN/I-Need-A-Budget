@@ -100,6 +100,7 @@ from pathlib import Path
 import banks
 import csvlayout
 import ledger
+import old_budgets
 import setup_file
 import transfers
 from payees import ADDED_HALF, ADJUSTMENT, describe, transaction_hint
@@ -202,6 +203,7 @@ class Parsed:
     format: str           # one of BANK_FORMATS or LEARNT_FORMATS
     parts: list = field(default_factory=list)
     actual_rows: list = field(default_factory=list)  # an export's rows (LEARNT_FORMATS): see learn_from_export
+    setup: object = None  # an export's plan, as a setup_file.Setup (old_budgets.py), or None
     kind: str = None      # the kind of file, to tell it from another kind's: `format`, or a CSV's layout
 
     @property
@@ -350,7 +352,7 @@ def detect(text):
     if ynab == YNAB_REGISTER_HEADER:
         return "ynab"
     if ynab and ynab[:4] == YNAB_PLAN_HEADER:
-        return None  # YNAB's Plan.csv: the AI assistant's, not the app's
+        return "ynab_plan"
     try:
         first = next(csv.reader(io.StringIO(text)))
     except (StopIteration, csv.Error):  # empty, or not a table the csv module can read
@@ -399,6 +401,8 @@ def _parse(path, conn, picked=None):
         return _parse_actual(text)
     if fmt == "ynab":
         return _parse_ynab(text)
+    if fmt == "ynab_plan":
+        return _parse_ynab_plan(text)
     raise ImportError_("This doesn't look like a bank file: no column of dates and amounts.")
 
 
@@ -1007,18 +1011,15 @@ def _date_order(days):
     return "mdy"
 
 
-def _ynab_money(text, comma):
-    """'$1,256.00' → 125600; with `comma` (a tab-separated export) '1.256,00 €' → 125600. Empty is 0."""
-    s = re.sub(r"[^\d,.\-()]", "", text or "")
-    if not s:
-        return 0
-    negative = s.startswith("(") or s.startswith("-")
-    s = s.strip("()-")
-    s = s.replace(".", "").replace(",", ".") if comma else s.replace(",", "")
-    if not re.fullmatch(r"\d+(\.\d+)?", s):
-        raise ValueError(f"Not an amount: {text!r}")
-    cents = to_cents(s)
-    return -cents if negative else cents
+def _parse_ynab_plan(text):
+    """YNAB's `… - Plan.csv` alone (Safari unzipped the export): its plan, no transactions (old_budgets.ynab_plan)."""
+    try:
+        return Parsed("ynab", kind="ynab_plan", setup=old_budgets.ynab_plan(text))
+    except old_budgets.NotAPlan as e:
+        raise ImportError_(str(e)) from None
+
+
+_ynab_money = old_budgets.ynab_money  # "$1,256.00", or "1.256,00 €" in a tab-separated export
 
 
 def _parse_zip(path):
@@ -1038,10 +1039,14 @@ def _parse_zip(path):
                         while chunk := source.read(1 << 20):
                             target.write(chunk)
                     return _parse_actual_db(copy)
-            if register:
-                if register.file_size > EXPORT_LIMIT:
+            plan = next((i for name, i in members.items() if name.endswith("plan.csv")), None)
+            if register or plan:
+                if any(i.file_size > EXPORT_LIMIT for i in (register, plan) if i):
                     raise ImportError_("This YNAB export is too big to read.")
-                return _parse_ynab(_decode(z.read(register)))
+                parsed = _parse_ynab(_decode(z.read(register))) if register else Parsed("ynab", kind="ynab")
+                if plan:
+                    parsed.setup = _parse_ynab_plan(_decode(z.read(plan))).setup
+                return parsed
     except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, NotImplementedError, EOFError) as e:
         raise ImportError_(f"This zip can't be read ({e}).") from None
     raise ImportError_("This zip isn't a YNAB or Actual Budget export.")
@@ -1072,6 +1077,7 @@ def _parse_actual_db(path):
         conn = sqlite3.connect(f"{Path(path).as_uri()}?mode=ro", uri=True)
         try:
             rows = conn.execute(_ACTUAL_ROWS).fetchall()
+            plan = old_budgets.actual_plan(conn)
         finally:
             conn.close()
     except sqlite3.Error as e:
@@ -1087,7 +1093,7 @@ def _parse_actual_db(path):
         description = (imported or "").strip() or (payee or "")  # its notes are the person's own
         out.append({"date": when, "amount": int(amount or 0), "payee": payee or "", "description": description,
                     "group": group or "", "category": category, "account": account or "", "income": bool(income)})
-    return Parsed("actual", actual_rows=out, kind="actual_db")
+    return Parsed("actual", actual_rows=out, kind="actual_db", setup=plan)
 
 
 # ── the budget's currency ────────────────────────────────────
@@ -1615,7 +1621,7 @@ def _import_part(conn, fmt, part, filename, sha, archived_path, account_id=None,
     return result
 
 
-def learn_from_export(conn, parsed):
+def learn_from_export(conn, parsed, make=True):
     """Payee → category examples from an old budgeting app's export (LEARNT_FORMATS), which suggest categories as
     past transactions do. Never imported as transactions.
 
@@ -1625,12 +1631,13 @@ def learn_from_export(conn, parsed):
     export makes the categories its transactions name, in their groups (decided on #212; never in a group the app
     keeps for itself, like YNAB's Hidden Categories: setup_file.RESERVED_GROUPS); after that it only teaches, and
     the rows naming a category the budget doesn't have are skipped, so the categories you left out don't come back.
-    Card payments and transfers between accounts never teach (the readers leave them out). Each example once, by its own `source` ('ynab' or 'actual').
+    Card payments and transfers between accounts never teach (the readers leave them out). `make` False: it only
+    teaches whatever the budget has (service._bringing: after setting up). Each example once, by its own `source` ('ynab' or 'actual').
     Returns {'examples': n (new ones), 'already_learnt': n, 'categories_created': [...], 'skipped': n}."""
     created, examples, already, skipped = [], 0, 0, 0
     seen = {}  # (payee, category, amount, date) → how many of those this file has had so far
     source = "ynab" if parsed.format == "ynab" else "actual"
-    make = not conn.execute(
+    make = make and not conn.execute(
         "SELECT 1 FROM categories c JOIN category_groups g ON g.id = c.group_id WHERE g.role = 'normal'").fetchone()
     income_id = ledger.income_category(conn)
     income_group = conn.execute("SELECT group_id FROM categories WHERE id = ?", (income_id,)).fetchone()["group_id"]
@@ -1697,6 +1704,7 @@ def _actual_description(notes):
     if any(t.startswith("#") for t in tokens):
         return ""
     for i in range(len(tokens) - 1, 0, -1):
-        if tokens[i] in _PROVINCES:
+        before = " ".join(tokens[:i])
+        if tokens[i] in _PROVINCES and before == before.upper():  # SimpleFIN's text is upper case ("Trip to ON …" isn't)
             return " ".join(tokens[:i + 1])
     return text if rated else ""

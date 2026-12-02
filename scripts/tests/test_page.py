@@ -732,13 +732,18 @@ def test_a_file_in_another_currency_waits_in_the_inbox_with_dont_import():
 def test_every_onboarding_action_is_handled():
     """Every data-ob button does something in onboardingAction (issue #212 added the AI assistant's)."""
     acts = set(re.findall(r'data-ob="([a-z-]+)"', PAGE))
-    assert {"ai-yes", "ai-no", "ai-open", "ai-copy", "ai-copy-problems", "ai-skip"} <= acts
+    assert {"way-export", "ai-yes", "ai-no", "ai-notice", "ai-open", "ai-copy", "ai-copy-problems", "ai-skip"} <= acts
     assert [a for a in acts if f"a === '{a}'" not in PAGE] == []
 
 
 def test_the_ai_assistants_two_screens_say_what_the_issue_says():
-    for words in ("Coming from YNAB or Actual Budget?", "Bring your categories and amounts over with an AI assistant, like Claude.",
-                  "No, start fresh", "Yes, use an AI assistant", "Bring your budget over",
+    for words in ("Coming from another budgeting app?", "YNAB or Actual Budget",
+                  "Bring your categories, amounts and payees over from its export.", "Another app or a spreadsheet",
+                  "An AI assistant, like Claude, brings your categories and amounts over.", "No, start from scratch",
+                  "YNAB's export doesn't have your targets. To bring them over as Budgeted amounts, use an AI assistant instead.",
+                  "Use an AI assistant", "Coming from YNAB or Actual Budget? Drop its export here too, and the app brings your "
+                  "categories, amounts and payees over. In YNAB: your plan's name → Export Plan. In Actual: Settings → Export data.",
+                  "Bring your budget over",
                   "1. Open an AI assistant that can work with files on this computer, like Claude.",
                   "2. Give it this folder:", "3. Paste this in:", "Copy for your assistant", "Waiting for your assistant…",
                   "What you share with your AI assistant goes to the company that makes it. It only needs your categories "

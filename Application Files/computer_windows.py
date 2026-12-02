@@ -654,11 +654,20 @@ class Windows(Computer):
         os.startfile(str(url))
 
     def copy_text(self, text):
-        """The clipboard as Unicode text (CF_UNICODETEXT), from any thread."""
+        """The clipboard as Unicode text (CF_UNICODETEXT), from any thread. Opened with a hidden window of this
+        thread's own, as pyperclip does: with no owner, EmptyClipboard leaves the clipboard without one and
+        SetClipboardData may fail (OpenClipboard's documentation). Another app may hold it for a moment: tried a few
+        times."""
         import ctypes
+        import time
         from ctypes import wintypes
 
         user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+        user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                           ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND,
+                                           wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]
+        user32.CreateWindowExW.restype = wintypes.HWND
+        user32.DestroyWindow.argtypes = [wintypes.HWND]
         user32.OpenClipboard.argtypes, user32.SetClipboardData.argtypes = [wintypes.HWND], [wintypes.UINT, wintypes.HANDLE]
         user32.SetClipboardData.restype = wintypes.HANDLE
         kernel32.GlobalAlloc.argtypes, kernel32.GlobalAlloc.restype = [wintypes.UINT, ctypes.c_size_t], wintypes.HGLOBAL
@@ -666,21 +675,30 @@ class Windows(Computer):
         kernel32.GlobalUnlock.argtypes, kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL], [wintypes.HGLOBAL]
         CF_UNICODETEXT, GMEM_MOVEABLE = 13, 0x0002
         data = str(text).encode("utf-16-le") + b"\0\0"
-        if not user32.OpenClipboard(None):
-            raise OSError("another app has the clipboard open")
+        owner = user32.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 0, 0, None, None, None, None)
         try:
-            user32.EmptyClipboard()
-            handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
-            pointer = kernel32.GlobalLock(handle) if handle else None
-            if not pointer:
-                raise OSError("no memory for the clipboard")
-            ctypes.memmove(pointer, data, len(data))
-            kernel32.GlobalUnlock(handle)
-            if not user32.SetClipboardData(CF_UNICODETEXT, handle):
-                kernel32.GlobalFree(handle)
-                raise OSError("the clipboard refused it")
+            for _ in range(10):
+                if user32.OpenClipboard(owner):
+                    break
+                time.sleep(0.05)
+            else:
+                raise OSError("another app has the clipboard open")
+            try:
+                user32.EmptyClipboard()
+                handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+                pointer = kernel32.GlobalLock(handle) if handle else None
+                if not pointer:
+                    raise OSError("no memory for the clipboard")
+                ctypes.memmove(pointer, data, len(data))
+                kernel32.GlobalUnlock(handle)
+                if not user32.SetClipboardData(CF_UNICODETEXT, handle):
+                    kernel32.GlobalFree(handle)
+                    raise OSError("the clipboard refused it")
+            finally:
+                user32.CloseClipboard()
         finally:
-            user32.CloseClipboard()
+            if owner:
+                user32.DestroyWindow(owner)
 
     def trash(self, path):
         """The shell's own delete with undo (SHFileOperationW, FOF_ALLOWUNDO): into the Recycle Bin. Never a dialog,
@@ -701,6 +719,8 @@ class Windows(Computer):
         info = SHQUERYRBINFO(ctypes.sizeof(SHQUERYRBINFO), 0, 0)
         shell32 = ctypes.windll.shell32
         shell32.SHQueryRecycleBinW.restype = ctypes.c_long
+        # Relied on to say no where there's no Recycle Bin (a network share, perhaps a cloud drive like Google Drive's
+        # G:, which can't be checked from here): then the folder stays, as for any other refusal.
         found = shell32.SHQueryRecycleBinW(folder.anchor, ctypes.byref(info))
         if found != 0:
             raise OSError(f"its drive has no Recycle Bin (error {found & 0xFFFFFFFF:#x})")

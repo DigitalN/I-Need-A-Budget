@@ -66,14 +66,18 @@ stays until you remove it.
 _Avoid_: correction, reconciliation
 
 **Actual export**:
-A file exported from Actual Budget: its transactions, or its whole budget. The app learns
-from it which payees go in which category, and the categories themselves until you have
-your own; it never imports its transactions.
+A file exported from Actual Budget: its whole budget (the zip from Settings → Export data), or
+its transactions (a CSV). While a new budget is set up and has no category of yours, the zip
+brings its category groups, categories, each month's amounts, Budgeted (from its goal
+templates) and notes over; a CSV makes the categories its transactions name. Either way the
+app learns from its transactions which payees go in which category; it never imports them.
 
 **YNAB export**:
-The files YNAB's Export Plan makes. The app learns from its list of transactions which
-payees go in which category, only for categories you have; it never imports the
-transactions.
+The files YNAB's Export Plan makes: its plan (`Plan.csv`) and its transactions
+(`Register.csv`). While a new budget is set up and has no category of yours, the plan brings
+its category groups, categories and each month's amounts over, but no Budgeted: YNAB doesn't
+export its targets (an AI assistant brings those). The app learns from the transactions which
+payees go in which category; it never imports them.
 
 **Duplicate account**:
 One real account that ended up as two accounts in the app. It's fixed by merging one
@@ -186,7 +190,7 @@ means starting a new budget. The Budget page shows its categories month by month
 
 **Setup file**:
 What an AI assistant writes for a new budget while it's being set up, from the budgeting app
-you used before (YNAB, Actual Budget...): your category groups and categories, each one's
+or spreadsheet you used before (or YNAB, for its targets): your category groups and categories, each one's
 Budgeted, and what each month had Assigned, Spent and Available. The app makes the budget's
 categories from it, then throws it away. The assistant never touches the budget itself.
 _Avoid_: import (that's a file's from a bank), migration

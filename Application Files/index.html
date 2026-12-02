@@ -3318,7 +3318,7 @@ function watchForSetupFile() {
       const look = await call('look_for_setup_file');
       if (ob.ai !== 'wait') return;
       if (look.state === 'taken') { broughtOver(look); return await renderOnboarding(); }
-      const shown = JSON.stringify(ob.aiLook && ob.aiLook.problems), now = JSON.stringify(look.problems);
+      const shown = JSON.stringify((ob.aiLook && ob.aiLook.problems) || null), now = JSON.stringify(look.problems || null);
       ob.aiLook = look;
       if (shown !== now) await renderOnboarding();
     } catch (e) {
@@ -3354,10 +3354,15 @@ async function renderOnboarding() {
     <div class="steps">${steps.map((s, i) => `<div class="${i <= ob.step ? 'done' : ''}" title="${s}"></div>`).join('')}</div>`;
   let body = '';
   if (ob.ai === 'ask') {
-    body = `<h3>Coming from YNAB or Actual Budget?</h3>
-      <p class="muted">Bring your categories and amounts over with an AI assistant, like Claude.</p>
-      <div class="row" style="margin-top:16px"><span class="spacer"></span><button class="btn" data-ob="ai-no">No, start fresh</button>
-        <button class="btn primary" data-ob="ai-yes">Yes, use an AI assistant</button></div>`;
+    body = `<h3>Coming from another budgeting app?</h3>
+      <div class="card">
+        <div class="settings-row"><div class="what"><b>YNAB or Actual Budget</b><span>Bring your categories, amounts and payees over from its export.</span></div>
+          <button class="btn" data-ob="way-export">Choose</button></div>
+        <div class="settings-row"><div class="what"><b>Another app or a spreadsheet</b><span>An AI assistant, like Claude, brings your categories and amounts over.</span></div>
+          <button class="btn" data-ob="ai-yes">Choose</button></div>
+        <div class="settings-row"><div class="what"><b>No, start from scratch</b></div>
+          <button class="btn" data-ob="ai-no">Start</button></div>
+      </div>`;
   } else if (ob.ai === 'wait') {
     const info = ob.aiInfo, look = ob.aiLook || {};
     body = `<h3>Bring your budget over</h3>
@@ -3392,12 +3397,16 @@ async function renderOnboarding() {
     if (!ob.files) ob.files = await call('scan_downloads');
     const files = ob.files.files;
     body = `<h3>1. Bring in your bank files</h3>
+      ${ob.way === 'export' ? `<div class="notice info ob-export" style="margin-bottom:12px"><div>Download your old budget's export: in YNAB, your plan's name → Export Plan; in Actual, Settings → Export data. It shows in the list below once it's in Downloads, or drop it here.
+        <div class="small" style="margin-top:6px">YNAB's export doesn't have your targets. To bring them over as Budgeted amounts, use an AI assistant instead.</div></div>
+        <button class="btn small" data-ob="ai-notice">Use an AI assistant</button></div>` : ''}
       <p class="muted">From your bank's website, download a few months of transactions for each account. Pick <b>Quicken (QFX)</b> or <b>Money (OFX)</b> if it's offered: those include the balance and need no setting up. CSV works too. Overlapping files are fine: nothing is imported twice.</p>
+      <p class="small muted">Coming from YNAB or Actual Budget? Drop its export here too, and the app brings your categories, amounts and payees over. In YNAB: your plan's name → Export Plan. In Actual: Settings → Export data.</p>
       <div class="card filelist">${files.length ? files.map((f, i) => f.refused ? `<label><span></span>
           <div><b>${esc(f.filename)}</b><div class="small muted">${esc(f.error)} It won't be imported.</div></div></label>` : f.needs_setup ? `<label><button type="button" data-ob="setup" data-file="${i}" class="btn small">Set up…</button>
           <div><b>${esc(f.filename)}</b><div class="small muted">${plural(f.rows, 'transaction')}${f.first_date ? `, ${dayYear(f.first_date)} – ${dayYear(f.last_date)}` : ''} · ${f.needs_setup === 'layout' ? 'show the app its columns once' : 'which account is it for?'}</div></div>
           <span class="tag">CSV</span></label>` : `<label><input type="checkbox" data-file="${i}" ${f.already_imported ? '' : 'checked'}>
-          <div><b>${esc(f.account_name || f.filename)}</b> <span class="muted small">${esc(f.filename)}</span><div class="small muted">${EXPORTS[f.format] ? 'Learn which payees go where' : `${plural(f.rows, 'transaction')}, ${dayYear(f.first_date)} – ${dayYear(f.last_date)}`}${f.already_imported ? ' · already imported' : ''}</div></div>
+          <div><b>${esc(f.account_name || f.filename)}</b> <span class="muted small">${esc(f.filename)}</span><div class="small muted">${EXPORTS[f.format] ? esc(f.brings) : `${plural(f.rows, 'transaction')}, ${dayYear(f.first_date)} – ${dayYear(f.last_date)}`}${f.already_imported ? ' · already imported' : ''}</div></div>
           <span class="tag ${EXPORTS[f.format] ? 'info' : ''}">${EXPORTS[f.format] || (f.format === 'ofx' ? 'OFX' : 'CSV')}</span></label>`).join('')
         : `<div class="empty"><b>No bank files in ${esc(ob.files.folder)}</b>Download some, then look again.</div>`}</div>
       ${ob.results ? `<div class="notice info" style="margin-top:12px">${esc(ob.results)}</div>` : ''}
@@ -3464,8 +3473,9 @@ async function onboardingAction(btn) {
     const look = await call('look_in_budget_folder', [path]);
     if (look.budget) return openBudget(path);
     return toast(look.moved ? movedAwayText(look.moved) : 'There\'s no budget in this folder.', { error: true });
-  } else if (a === 'ai-no') { ob.ai = null; }
-  else if (a === 'ai-yes') {
+  } else if (a === 'ai-no') { ob.ai = null; ob.way = null; }
+  else if (a === 'way-export') { ob.ai = null; ob.way = 'export'; ob.files = null; }
+  else if (a === 'ai-yes' || a === 'ai-notice') {
     ob.aiInfo = await call('setup_with_ai');
     ob.ai = 'wait'; ob.aiLook = null;
   } else if (a === 'ai-open') { return void await call('open_setup_folder'); }
@@ -3492,7 +3502,7 @@ async function onboardingAction(btn) {
       btn.disabled = true; btn.textContent = 'Importing…';
       const r = await call('import_files', [paths]);
       ob.results = summarizeImport(r);
-      toast(ob.results);
+      toast(ob.results, r.learnt && r.learnt.brought ? { long: true, action: undoAction } : {});
     }
     ob.step = 1; ob.files = null;
   } else if (a === 'starter') { await call('use_starter_categories'); }
@@ -3559,7 +3569,8 @@ function summarizeImport(r) {
     if (!results.slice(i + 1).some(y => y.filename === x.filename))
       for (const s of (r.skipped || []).filter(s => s.filename === x.filename)) parts.push(skippedNote(s));
   });
-  if (r.learnt) parts.push(`learnt ${plural(r.learnt.examples, 'example')} from ${r.learnt.filename}${r.learnt.skipped
+  if (r.learnt) parts.push(`${r.learnt.brought ? `${r.learnt.brought} · learnt ${plural(r.learnt.examples, 'example')}`
+    : `learnt ${plural(r.learnt.examples, 'example')} from ${r.learnt.filename}`}${r.learnt.skipped
     ? ` · ${plural(r.learnt.skipped, 'row')} for categories you don't have` : ''}`);
   for (const e of r.errors || []) parts.push(`${e.filename}: ${e.error}`);
   return parts.join(' · ') || 'Nothing new';

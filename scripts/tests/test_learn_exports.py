@@ -102,10 +102,20 @@ def test_day_first_dates_are_read_day_first():
     assert [r["date"] for r in importer._parse_ynab(register(rows)).actual_rows] == ["2026-11-25", "2026-12-03"]
 
 
-def test_ynabs_plan_csv_is_ignored(app):
+def test_a_loose_plan_and_register_are_read_together_the_plan_first(app):
+    """Safari unzips YNAB's export: its Plan.csv and Register.csv are brought in together, as the zip would be."""
+    register_ = write(app.test_downloads, "YNAB Export - Sample Plan as of 2026-12-16 1015 - Register.csv", register())
     plan = write(app.test_downloads, "YNAB Export - Sample Plan as of 2026-12-16 1015 - Plan.csv", PLAN)
-    assert importer.detect(importer.read_text(plan)) is None
-    assert call(app, "scan_downloads")["files"] == []
+    assert importer.detect(importer.read_text(plan)) == "ynab_plan"
+    listed = {f["filename"]: f for f in call(app, "scan_downloads")["files"]}
+    assert listed[plan.name]["brings"] == "Brings your categories and amounts over"
+    out = call(app, "import_files", [str(register_), str(plan)])
+    assert out["learnt"]["brought"] == "Brought over 1 category group, 1 category and 1 month of amounts from YNAB"
+    assert names(app) == {"Groceries", "Income"}  # the plan's; the register's other categories only teach
+    assert ("Sample Grocer", "Groceries", -8520, "ynab") in examples(app)
+    assert call(app, "undo_step")["label"] == "Bring over from YNAB"
+    assert call(app, "scan_downloads")["files"][0]["already_imported"]  # nothing more to bring: unticked
+    assert register_.exists() and plan.exists()  # never moved
 
 
 def test_learning_the_same_export_twice_learns_nothing_more(app):
@@ -288,8 +298,9 @@ def test_a_spreadsheet_isnt_called_a_zip(app):
 def test_ynabs_register_makes_its_categories_until_the_budget_has_one_of_yours(app):
     """Decided on #212: any old app's export makes the categories its transactions name while there are none of
     yours. Ready to Assign is Income; card payments, transfers and starting balances make nothing."""
-    out = call(app, "import_files", [str(ynab_zip(app.test_downloads))])
-    assert out["learnt"]["categories_created"] == ["Groceries", "Household", "Movies"]
+    all_accounts = write(app.test_downloads, "All Accounts.csv", register())  # no plan: YNAB's All Accounts export
+    out = call(app, "import_files", [str(all_accounts)])
+    assert out["learnt"]["categories_created"] == ["Groceries", "Household", "Movies"] and not out["learnt"]["brought"]
     groups = {g["name"]: [c["name"] for c in g["categories"]] for g in call(app, "categories")}
     assert groups == {"Everyday": ["Groceries"], "Bills": ["Household"], "Fun": ["Movies"], "Income": ["Income"]}
     assert ("Sample Employer", "Income", 150000, "ynab") in examples(app)
@@ -298,12 +309,14 @@ def test_ynabs_register_makes_its_categories_until_the_budget_has_one_of_yours(a
     assert again["categories_created"] == []
 
 
-def test_actuals_zip_makes_its_categories_until_the_budget_has_one_of_yours(app):
+def test_actuals_zip_brings_its_plan_over_while_the_budget_has_no_category_of_yours(app):
     out = call(app, "import_files", [str(actual_zip(app.test_downloads))])
-    # Paycheque is an income category (the app's Income) and Starting Balances never teaches.
-    assert out["learnt"]["categories_created"] == ["Groceries", "Movies"]
+    # The plan's categories (the deleted Old Food and the income ones left out); the split line in Movies teaches it.
+    assert out["learnt"]["brought"].startswith("Brought over 1 category group and 2 categories from Actual Budget")
+    assert out["learnt"]["categories_created"] == []
     assert {g["name"]: [c["name"] for c in g["categories"]] for g in call(app, "categories")}["Everyday"] == \
         ["Groceries", "Movies"]
+    assert ("Sample Grocer", "Movies", -1250, "actual") in examples(app)
 
 
 def test_a_group_the_app_keeps_for_itself_is_never_made():
@@ -315,3 +328,8 @@ def test_a_group_the_app_keeps_for_itself_is_never_made():
     conn = database.Database(Path(tempfile.mkdtemp()) / "b.db").conn
     learnt = importer.learn_from_export(conn, importer._parse_ynab(register(rows)))
     assert learnt["categories_created"] == [] and learnt["skipped"] == 1
+
+
+def test_a_province_code_counts_only_after_upper_case_text():
+    assert importer._actual_description("Trip to ON cottage") == ""
+    assert importer._actual_description("SAMPLE CAFE OTTAWA ON Coffee Shops") == "SAMPLE CAFE OTTAWA ON"

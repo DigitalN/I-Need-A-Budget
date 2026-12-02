@@ -235,7 +235,9 @@ All in `Application Files/`:
   the town: `_actual_description`; tags and notes of the person's own teach the payee's name),
   Actual's export zip, whose `db.sqlite` is copied out and opened read-only (the bank's text is
   `imported_description`, else the payee, never the notes), and YNAB's `… - Register.csv`, in its
-  zip or loose; YNAB's `Plan.csv` is ignored: it's the AI assistant's). `learn_from_export`
+  zip or loose, or the All Accounts export with the same columns; YNAB's `Plan.csv`, zipped or
+  loose, is its plan, read first). The plan of each becomes a `setup_file.Setup` in
+  `old_budgets.py`. `learn_from_export`
   makes the categories an export names, in their groups (Ready to Assign and income categories are
   the app's Income; card payments and transfers are skipped), until the budget has a category of
   yours; after that it teaches only categories the budget has, by name and old names (decided on
@@ -306,6 +308,12 @@ All in `Application Files/`:
   them from there (`budget_settings`). Changing Overspending in Settings is no undo step and
   leaves ⌘Z as it is (`keep_undo`). An update never changes a setting a copy uses (Key rules).
 - `util.py`: money in cents (and `MAX_CENTS`, the most any amount may be), months and dates.
+- `old_budgets.py`: the plan in YNAB's `Plan.csv` (its groups, categories and months; no
+  targets, no notes) and Actual's `db.sqlite` (groups, categories, `zero_budgets`' Assigned,
+  Spent, Available with the `carryover` rule, Budgeted from `#template` lines, notes; a tracking
+  budget gives Budgeted only), each as a `setup_file.Setup`: hidden, income, card payment and
+  the old apps' own groups left out, a name two groups share numbered. Actual's schema is its
+  own: when Actual changes it, this changes too. `scripts/tests/test_old_budgets.py`.
 - `setup_file.py`: pure. The setup file an AI assistant writes in `Set up with AI` (issue #212,
   [ADR 0010](../docs/adr/0010-an-ai-assistant-sets-up-a-budget-through-a-setup-file.md)): `read`
   keeps every rule of `Instructions for your AI assistant.md`'s last section, The setup file
@@ -324,8 +332,8 @@ All in `Application Files/`:
   `scripts/tests/test_setup_with_ai.py` puts the shipped instructions' example through `read`.
 - `index.html`: the whole interface, vanilla JS, no external resources. Pages: Dashboard
   (where it opens), Budget, Inbox, Transactions, Accounts, Subscriptions, Settings, plus
-  first-run onboarding (its unnumbered Coming from YNAB or Actual Budget? and Bring your budget
-  over are `ob.ai`).
+  first-run onboarding (its unnumbered "Coming from another budgeting app?" and Bring your budget
+  over are `ob.ai`; YNAB or Actual Budget sets `ob.way`, for 1. Files' notice).
 
 ## Key rules
 
@@ -531,24 +539,33 @@ All in `Application Files/`:
   them; on a Mac that never ran an older version, This month and 3. Settings it doesn't know (a
   later version's) are kept as they are. Never change `RAN_ON` or `BUDGET_RAN_ON`; a new setting
   goes into `RAN_ON` with the value that keeps what copies did before it existed.
-- **An AI assistant sets a budget up through a setup file, never the budget itself**
-  ([ADR 0010](../docs/adr/0010-an-ai-assistant-sets-up-a-budget-through-a-setup-file.md), issue #212).
-  It's offered only while setting up, once a new budget is started in its folder (not after Open
-  my budget), and at every launch until setup's finished, unless a setup file has gone in. The
-  assistant gets only `Set up with AI` in the budget folder; budget_folder.py never looks inside it
-  (it reads only `*.inab` at the top, and moves only `Backups/` and `Imported Files/`). A setup file
-  goes in as one big step ("Undo Bring over from YNAB? The categories brought over from YNAB are
-  deleted."): its groups and categories in its order, after groups of yours and before the cards',
-  each one's Budgeted and note; a group or category of yours with the same name is the one used
-  (a category moves into the file's group, shown); a name of the app's own (a card's payment
-  category, a category in Income, a group of the app's) is a problem. Its months' Assigned, Spent
-  and Available wait in meta `brought_over` until Start budgeting: with the budget start S, F is
-  the file's first month that's S or later; F gets what each category carried in (Available −
-  Assigned − Spent, a negative counting as $0.00) plus its Assigned, each later month of the file
+- **A budget comes over from another app two ways**
+  ([ADR 0010](../docs/adr/0010-an-ai-assistant-sets-up-a-budget-through-a-setup-file.md), issue #212):
+  YNAB's and Actual's exports, read by the app itself (`old_budgets.py` for the plan, importer.py
+  for the transactions), and anything else, or YNAB's targets, through an AI assistant's setup file,
+  never the budget itself. Setup asks "Coming from another budgeting app?" (three rows: YNAB or
+  Actual Budget, which leads to 1. Files with a notice; Another app or a spreadsheet, the assistant;
+  No, start from scratch), only while setting up, once a new budget is started in its folder (not
+  after Open my budget), and at every launch until setup's finished, unless categories have come
+  over (meta `brought_over`, from either way). **The one rule** (`service._bringing`): an export
+  brings categories and amounts only while setting up and while the budget has no category of
+  yours; otherwise it only teaches payees (so an export after a setup file, or twice, never
+  doubles them). An export with a plan goes in with its payee learning as one big step
+  (`_bring_exports`); without one (YNAB's All Accounts export, Actual's CSV) it makes the categories
+  its transactions name under the same rule. The assistant gets only `Set up with AI` in the budget
+  folder; budget_folder.py never looks inside it (it reads only `*.inab` at the top, and moves only
+  `Backups/` and `Imported Files/`). A plan, from a file or an export, goes in as one big step
+  ("Undo Bring over from YNAB? The categories brought over from YNAB are deleted."): its groups and
+  categories in its order, after groups of yours and before the cards', each one's Budgeted and
+  note; a group or category of yours with the same name is the one used (a category moves into the
+  file's group, shown); a name of the app's own (a card's payment category, a category in Income, a
+  group of the app's) is a setup file's problem, and an export steps around it. Its months'
+  Assigned, Spent and Available wait in meta `brought_over` until Start budgeting: with the budget
+  start S, F is the first month that's S or later; F gets what each category carried in
+  (Available − Assigned − Spent, a negative counting as $0.00) plus its Assigned, each later month
   its own Assigned, future months included; S up to F gets nothing (Catch up fills them). That
   write clears ⌘Z (issue #42's class: undoing Bring over would delete categories with money in
-  them). Once setup's finished, or a file has gone in, a setup file is ignored. Payees aren't in
-  it: the app reads YNAB's register and Actual's export zip itself, on 1. Files.
+  them). Once setup's finished, or categories have come over, a setup file is ignored.
 - **Learning only uses `status = 'done'` transactions** (plus examples from YNAB's and Actual's
   exports). Rows waiting
   in the inbox never teach the app anything, and count in no category: no tentative

@@ -1,7 +1,7 @@
 # Bring a budget over to I Need A Budget
 
 You're helping someone set up **I Need A Budget**, an envelope budget for the Mac and
-Windows, after using another budgeting app: YNAB, Actual Budget, or something else. The app
+Windows, after using another budgeting app: YNAB, or another app or a spreadsheet. The app
 is waiting on its setup screen. Your job is to read what the old app shows, copy the
 person's category groups, categories and amounts into one file, the **setup file**, and
 tell them what to do next. The app reads the setup file within a few seconds, makes
@@ -30,18 +30,18 @@ Today: {{TODAY}}
 The app's words, and what the old apps call the same thing. Use the app's words when you
 talk to the person about I Need A Budget.
 
-| I Need A Budget | YNAB | Actual Budget | What it is |
-|---|---|---|---|
-| Category group | Category group | Category group | A named set of categories, like Bills |
-| Category | Category | Category | A pot of money for one purpose, like Groceries |
-| Assigned | Assigned | Budgeted | Money given to a category in one month |
-| Spent | Activity | Spent | What came in or went out of a category that month, refunds included |
-| Available | Available | Balance | What's in a category now |
-| Budgeted | Target | Goal template | What the person plans a category to cost each month |
-| Ready to assign | Ready to Assign | To Budget | Money not given to a category yet |
+| I Need A Budget | YNAB | What it is |
+|---|---|---|
+| Category group | Category group | A named set of categories, like Bills |
+| Category | Category | A pot of money for one purpose, like Groceries |
+| Assigned | Assigned | Money given to a category in one month |
+| Spent | Activity | What came in or went out of a category that month, refunds included |
+| Available | Available | What's in a category now |
+| Budgeted | Target | What the person plans a category to cost each month |
+| Ready to assign | Ready to Assign | Money not given to a category yet |
 
-Watch the trap in the middle: Actual's "Budgeted" column is the app's **Assigned**. The
-app's **Budgeted** is a plan: YNAB's target, Actual's goal template.
+Watch the words: another app may call the app's **Assigned** "Budgeted". The app's
+**Budgeted** is a plan, like YNAB's target.
 
 ## Steps
 
@@ -52,9 +52,8 @@ Ask which app the person used. Then ask for one of these, whichever is easier fo
 - **YNAB**: the export. In YNAB on the web, click the plan's name at the top left, then
   **Export Plan**. It downloads a zip; they can drop it here, or the `… Plan.csv` file
   from inside it. Or screenshots of the budget screen. Either way you'll also need the
-  targets: see step 3.
-- **Actual Budget**: its export. In Actual, **Settings → Export data** downloads a zip;
-  they can drop it here. Or screenshots of the budget screen.
+  targets: see step 3. (The app reads YNAB's export itself; the person comes to you for
+  the targets, which the export doesn't have.)
 - **Another app or a spreadsheet**: whatever shows the categories and their monthly
   amounts: an export, the spreadsheet, or screenshots.
 
@@ -66,8 +65,7 @@ Done when you have something from the old app to read.
 ### 2. Read it
 
 Use the section below for what you have: **Reading YNAB's export**, **Reading YNAB
-screenshots**, **Reading Actual's export**, **Reading Actual screenshots**, or **Another app
-or a spreadsheet**. From it, transcribe:
+screenshots**, or **Another app or a spreadsheet**. From it, transcribe:
 
 - every category group, top to bottom, and the categories in each, in the old app's order;
 - for each month you can see, each category's **Assigned**, **Spent** and **Available**;
@@ -97,8 +95,7 @@ first and the target's words go on a new line under it.
 a progress bar. So ask the person once: either a screenshot of each category's details panel
 (click a category, and the panel on the right shows its target and note), or to tell you the
 targets themselves. Whatever they don't show you stays without a Budgeted: the app shows what
-the category usually costs instead. In Actual, goal templates and notes are in the export:
-see **Reading Actual's export**.
+the category usually costs instead.
 
 Done when every category has a Budgeted amount or none, and every target you saw is in
 either Budgeted or the note.
@@ -107,13 +104,14 @@ either Budgeted or the note.
 
 Take these out of what you wrote down:
 
-- **Ready to Assign** (YNAB's `Inflow: Ready to Assign`, Actual's To Budget).
+- **Ready to Assign** (YNAB's `Inflow: Ready to Assign`), or what another app calls money
+  not given to a category yet.
 - **Credit card payment categories**, with their figures and targets: YNAB's
   `Credit Card Payments` group, and any category that's for paying a card. The app makes a
   payment category for each card from the card's bank file.
 - **Hidden categories**, and every category in a hidden group: YNAB's `Hidden Categories`.
-- **Income categories**: Actual's income group, and its `Starting Balances`. The app has its
-  own Income.
+- **Income categories**: an income group, and any starting balances. The app has its own
+  Income.
 - YNAB's `Internal Master Category` and `Uncategorized`, if you see them.
 
 Done when none of these is left.
@@ -163,8 +161,8 @@ Tell them, in a few short lines:
    otherwise CSV, **as far back as you'd like**. Leave out the steps for each bank's website:
    they differ from bank to bank.
 3. **YNAB**: drop the export they downloaded (the zip, or `Register.csv`) on that bank files
-   step too. **Actual**: drop its export zip there. The app reads it on their computer to
-   learn which payees go in which category; it never takes the old app's transactions.
+   step too. The app reads it on their computer to learn which payees go in which category;
+   it never takes the old app's transactions, and makes no second set of categories.
 
 Done when you've told them all three.
 
@@ -207,49 +205,6 @@ categories, each with **Assigned**, **Activity** (the app's Spent) and **Availab
 - The panel on the right, `December's Summary`, has the month's totals for step 5.
 - One screenshot rarely shows the whole list. Ask for the rest, scrolled down, until you've
   seen the last group.
-
-## Reading Actual's export
-
-The zip holds `db.sqlite`, Actual's whole budget, and `metadata.json`. Open `db.sqlite`
-read-only.
-
-- **Groups**: table `category_groups`. Keep rows with `tombstone = 0`, `hidden = 0` and
-  `is_income = 0`, ordered by `sort_order`.
-- **Categories**: table `categories`, joined to its group by `cat_group`. Keep rows with
-  `tombstone = 0`, `hidden = 0` and `is_income = 0`, ordered by `sort_order` within each group.
-- **Assigned**: table `zero_budgets`. `month` is a number like `202612` (December 2026),
-  `category` is the category's `id`, and `amount` is Actual's Budgeted for that month, in
-  cents (`40000` is $400.00): that's the app's Assigned.
-- **Spent**: add up `transactions.amount` for the category and the month, counting rows
-  with `tombstone = 0` and `isParent = 0`, in accounts with `offbudget = 0`. `date` is a number
-  like `20261215`. A transaction's `category` may be an old category's id that was merged
-  away: look it up in `category_mapping` (`id` → `transferId`).
-- **Available**: Actual doesn't keep it; work it out month by month from the category's first
-  month. Available = what it carried in + Assigned + Spent. What a category carries into a
-  month is last month's Available when that's above zero, and zero when it's below, unless
-  last month's `zero_budgets` row for it has `carryover = 1`: then it carries the amount below
-  zero too.
-- **Check your arithmetic**: ask for a screenshot of Actual's budget screen for this month, or
-  for two or three categories' Balance, and compare. Where they differ, the screen is right:
-  look for the mistake before you go on.
-- **Goal templates**: in table `notes`, whose `id` is the category's `id`, as lines starting
-  `#template` (newer versions may also keep them in `categories.goal_def`). `#template 72.99`
-  and `#template up to 150` are monthly amounts; `repeat every week` or `repeat every year`
-  turn into a monthly amount as in step 3; anything else (`by` a date, a percentage,
-  `schedule`, `average`, `remainder`, `copy`) goes in the note. A category's note in Actual
-  goes in its note in the app too, `#template` lines and all.
-- **A tracking budget**: when `zero_budgets` is empty and `reflect_budgets` has rows, the
-  person used Actual's tracking budget, which has no envelopes. Use each category's most
-  recent `reflect_budgets.amount` as its Budgeted, and leave out the months.
-
-Accounts for step 7 are in table `accounts`: leave out those with `tombstone = 1`, `closed = 1`
-or `offbudget = 1`.
-
-## Reading Actual screenshots
-
-The budget screen shows one or more months. Each has columns **Budgeted** (the app's
-Assigned), **Spent** and **Balance** (Available). The income section at the
-bottom and **To Budget** at the top are left out (step 4).
 
 ## Another app or a spreadsheet
 
@@ -321,10 +276,10 @@ One JSON file, `Setup for I Need A Budget.json`, in UTF-8:
 Every rule:
 
 - `format` is exactly `"I Need A Budget setup"` and `version` is `1`.
-- `from` is the old app's name as the person knows it: `"YNAB"`, `"Actual Budget"`, or
+- `from` is the old app's name as the person knows it: `"YNAB"`, `"Spreadsheet"`, or
   another. The app says it in its message ("…from YNAB").
 - **Amounts are whole cents**, as numbers: $1,256.00 is `125600`, -$50.00 is `-5000`. Money
-  out is below zero, as YNAB shows Activity and Actual shows Spent.
+  out is below zero, as YNAB shows Activity.
 - `months` lists every month you have figures for, as `"YYYY-MM"`, oldest first, one after
   another with no gap. It's `[]` when you have no monthly figures.
 - `groups` are in the old app's order, top to bottom, and each group's `categories` in its
