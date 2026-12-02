@@ -3303,7 +3303,7 @@ async function lookAtLaunch() {
 // A setup file went in: its toast, then 1. Files (2. Your categories has its list).
 function broughtOver(look) {
   ob.ai = null; ob.aiLook = null; ob.step = 0; ob.files = null;
-  toast(look.message, { long: true });
+  toast(look.message, { long: true, action: undoAction });  // undone, the question comes back at the next launch
 }
 // Bring your budget over looks for the setup file every few seconds while it shows. It redraws only when what it
 // found changed, so a selection in the prompt isn't lost.
@@ -3326,8 +3326,8 @@ function watchForSetupFile() {
     } finally { ob.aiLooking = false; }
   }, AI_LOOK_EVERY);
 }
-// Puts text on the clipboard: the page's own copy inside the click (WebKit and WebView2 both allow it), else the
-// Clipboard API. False when neither could.
+// Puts text on the clipboard: the page's own copy inside the click, else the Clipboard API, else the computer's own
+// (service.copy_text), so Copy never rests on what the engine allows. False when none could.
 async function copyText(text) {
   const box = document.createElement('textarea');
   box.value = text; box.setAttribute('readonly', '');
@@ -3340,6 +3340,7 @@ async function copyText(text) {
   if (!ok && navigator.clipboard) {
     try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { ok = false; }
   }
+  if (!ok) ok = (await window.pywebview.api.call('copy_text', [text])).ok;
   return ok;
 }
 async function renderOnboarding() {
@@ -3558,7 +3559,8 @@ function summarizeImport(r) {
     if (!results.slice(i + 1).some(y => y.filename === x.filename))
       for (const s of (r.skipped || []).filter(s => s.filename === x.filename)) parts.push(skippedNote(s));
   });
-  if (r.learnt) parts.push(`learnt ${r.learnt.examples} examples from ${r.learnt.filename}`);
+  if (r.learnt) parts.push(`learnt ${plural(r.learnt.examples, 'example')} from ${r.learnt.filename}${r.learnt.skipped
+    ? ` · ${plural(r.learnt.skipped, 'row')} for categories you don't have` : ''}`);
   for (const e of r.errors || []) parts.push(`${e.filename}: ${e.error}`);
   return parts.join(' · ') || 'Nothing new';
 }

@@ -745,3 +745,9 @@ def test_the_ai_assistants_two_screens_say_what_the_issue_says():
                   "and amounts: never share account numbers or passwords."):
         assert words in PAGE, words
     assert "document.execCommand('copy')" in PAGE and "navigator.clipboard.writeText" in PAGE
+    assert "window.pywebview.api.call('copy_text', [text])" in PAGE  # the computer's clipboard, last
+
+
+def test_an_export_that_teaches_nothing_says_why_and_a_setup_files_toast_has_undo():
+    assert "for categories you don't have" in PAGE
+    assert "toast(look.message, { long: true, action: undoAction });" in PAGE

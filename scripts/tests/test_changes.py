@@ -729,7 +729,7 @@ def test_learn_from_actual_and_the_currency(budgets):
                       (payee, cat(this, "Food"), day))
         c.execute("INSERT INTO meta (key, value) VALUES ('currency', 'CAD')")
     side = changes.what_changed(start, this.db)
-    assert side["summary"] == "The budget's currency is CAD · Learnt categories from an Actual export (2 examples)"
+    assert side["summary"] == "The budget's currency is CAD · Learnt from an old budgeting app's export (2 examples)"
 
 
 # ── reading ──

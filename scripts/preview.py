@@ -128,6 +128,7 @@ def main():
         "sync_folders": budget_folder.made_up_sync_folders,  # never this computer's own
         "open_folder": lambda path: print(f"Open: {path}", flush=True) or True,  # no window on screen
         "trash": lambda path: trash(data, path),  # a Trash of its own, inside the preview's folder
+        "copy_text": computer.this().copy_text,
     })
     service.budget_folder_look(at_launch=True)  # as main.py does, before anything else
     service.read_imported_files()  # as the app does at launch, after an upgrade (issue #148)

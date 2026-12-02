@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import sys
+import threading
 from collections import Counter
 from contextlib import nullcontext
 from datetime import date, datetime
@@ -170,6 +171,7 @@ class BudgetService:
         self._file_status = {}            # path → ((mtime, size), what it needs or None): see _needs()
         self._status_round = 0            # bumped whenever _file_status is cleared: a need worked out before isn't kept
         self._setup_unread = None         # the setup file that wasn't JSON at the last look: (mtime, size)
+        self._trashing = None             # the thread moving Set up with AI to the Trash (_trash_setup_folder)
         self._told_refused = set()        # files in another currency the watcher has toasted about (sha256): once a session
         move_into_budget(db, settings)    # a budget from before 1.4.1: Overspending and Usual's months (issue #153)
 
@@ -1207,6 +1209,7 @@ class BudgetService:
                 raise UserError(NEED_A_CATEGORY)
         self._set_budget_start(start_month)
         self._assign_brought_over(_month(start_month))
+        self._trash_setup_folder()  # once more: one the Trash refused, or the assistant wrote again after its file went in
         with self.db.write(keep_undo=True) as c:
             ledger.income_category(c)
             c.execute("INSERT INTO meta (key, value) VALUES ('last_onboarding_account', "
@@ -1335,12 +1338,32 @@ class BudgetService:
             raise UserError("That only works in the app, not in the preview.")
         return opener(folder)
 
+    @exposed
+    def copy_text(self, text):
+        """Copy on Bring your budget over when the page's own copy didn't: the computer's clipboard."""
+        copier = self.hooks.get("copy_text")
+        if copier is None:
+            raise UserError("Couldn't copy it: select the text and copy it yourself.")
+        try:
+            copier(str(text))
+        except OSError as e:
+            log.warning("Couldn't copy to the clipboard: %s", e)
+            raise UserError("Couldn't copy it: select the text and copy it yourself.") from None
+        return True
+
     def _trash_setup_folder(self):
         """Set up with AI into the Trash (the Recycle Bin on Windows): computer.py's, through main.py's `trash`
-        hook. When it can't, it's logged and the folder stays."""
+        hook, on a thread of its own, outside the budget's turn (the folder isn't the budget): the system may take
+        its time, and nothing holding the budget waits on it (a log-off's backup and save wait for the requests under
+        way). When it can't, it's logged and the folder stays. Returns the thread, or None with no folder there."""
         folder = self._setup_folder()
         if folder is None or not folder.exists():
-            return
+            return None
+        self._trashing = threading.Thread(target=self._trash, args=(folder,), name="setup-folder-trash", daemon=True)
+        self._trashing.start()
+        return self._trashing
+
+    def _trash(self, folder):
         try:
             trash = self.hooks.get("trash")
             if trash is None:

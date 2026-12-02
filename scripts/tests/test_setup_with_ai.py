@@ -231,6 +231,12 @@ def ai(app, tmp_path_factory):
     return app
 
 
+def settle(app):
+    """Waits for the Trash, which runs on a thread of its own (outside the budget's turn)."""
+    if app._trashing:
+        app._trashing.join(5)
+
+
 def folder(app):
     return Path(app.folder.folder) / setup_file.FOLDER_NAME
 
@@ -279,6 +285,7 @@ def test_a_good_file_goes_in_as_one_big_step_and_the_folder_goes_to_the_trash(ai
     assert out["result"] == {"state": "taken", "brought_over": True,
                              "message": "Brought over 2 category groups, 3 categories and 2 months of amounts from YNAB"}
     assert out["step"]  # its own undo step
+    settle(ai)
     assert ai.trashed == [folder(ai)] and not folder(ai).exists()
     assert tree(ai) == [("Bills", ["Rent"]), ("Everyday", ["Groceries", "Vacation"]), ("Income", ["Income"])]
     cats = {c["name"]: c for g in call(ai, "categories") for c in g["categories"]}
@@ -298,6 +305,7 @@ def test_the_question_isnt_asked_again_once_a_file_went_in_and_another_is_ignore
     call(ai, "setup_with_ai")
     write_setup(ai, good())
     call(ai, "look_for_setup_file")
+    settle(ai)
     call(ai, "setup_with_ai")
     write_setup(ai, good(**{"from": "Actual Budget"}))
     assert call(ai, "look_for_setup_file") == {"state": "waiting", "brought_over": True, "file": False}
@@ -400,25 +408,65 @@ def test_the_trash_failing_is_logged_and_leaves_the_folder(ai, caplog):
     call(ai, "setup_with_ai")
     write_setup(ai, good())
     assert call(ai, "look_for_setup_file")["state"] == "taken"
+    settle(ai)
     assert folder(ai).exists() and "Couldn't move" in caplog.text and "no Trash here" in caplog.text
 
 
 def test_skip_moves_the_folder_to_the_trash(ai):
     call(ai, "setup_with_ai")
     call(ai, "skip_setup_with_ai")
+    settle(ai)
     assert ai.trashed == [folder(ai)] and not folder(ai).exists()
     call(ai, "skip_setup_with_ai")  # nothing there: nothing happens
+    settle(ai)
     assert len(ai.trashed) == 1
 
 
 def test_once_setup_is_finished_a_setup_file_is_ignored(ai):
     call(ai, "setup_with_ai")
     finish_setup(ai, "2026-12")
+    settle(ai)
+    folder(ai).mkdir()  # the assistant wrote again afterwards
     write_setup(ai, good())
     assert call(ai, "look_for_setup_file") == {"state": "finished", "brought_over": False}
     call(ai, "skip_setup_with_ai")
-    assert folder(ai).exists() and ai.trashed == []
+    settle(ai)
+    assert folder(ai).exists() and ai.trashed == [folder(ai)]  # only Start budgeting's
     assert [name for name, _ in tree(ai)] == ["Spending", "Income"]
+
+
+def test_start_budgeting_tries_the_trash_once_more(ai):
+    """A folder left behind (the Trash refused it, or the assistant wrote again after its file went in) doesn't
+    stay in the synced budget folder for good."""
+    ai.hooks["trash"], working = (lambda path: (_ for _ in ()).throw(OSError("held"))), ai.hooks["trash"]
+    bring(ai, good())
+    settle(ai)
+    assert folder(ai).exists()
+    ai.hooks["trash"] = working
+    finish_setup(ai, "2026-12")
+    settle(ai)
+    assert not folder(ai).exists()
+
+
+def test_the_trash_runs_outside_the_budgets_turn(ai):
+    """Windows may take its time over the Recycle Bin: nothing holding the budget waits on it (a log-off's backup
+    and save wait for the requests under way)."""
+    import threading
+    release, started = threading.Event(), threading.Event()
+
+    def slow(path):
+        started.set()
+        release.wait(5)
+    ai.hooks["trash"] = slow
+    call(ai, "setup_with_ai")
+    write_setup(ai, good())
+    assert call(ai, "look_for_setup_file")["state"] == "taken"  # back while the Trash still works
+    assert started.wait(5)
+    with ai.turns.alone():  # what a log-off's save takes: not kept waiting by the Trash
+        pass
+    assert call(ai, "counts")
+    release.set()
+    settle(ai)
 
 
 def test_open_uses_the_computers_open_a_folder(ai):
@@ -455,6 +503,7 @@ def bring(app, data):
     call(app, "setup_with_ai")
     write_setup(app, data)
     assert call(app, "look_for_setup_file")["state"] == "taken"
+    settle(app)
 
 
 def test_the_first_month_gets_what_was_carried_in_plus_its_assigned(ai):
@@ -544,3 +593,17 @@ def test_the_build_ships_the_instructions_on_both_systems():
     line = next(l for l in spec.splitlines() if l.startswith("datas = "))  # outside the Mac's and Windows' own parts
     assert f"('{setup_file.INSTRUCTIONS_NAME}', '.')" in line
     assert (service.APP_FILES / setup_file.INSTRUCTIONS_NAME).is_file()
+
+
+def test_copy_falls_back_to_the_computers_clipboard(ai):
+    """When the page's own copy and the Clipboard API both fail, Copy asks the computer (computer.copy_text)."""
+    assert ai.dispatch("copy_text", ["prompt"]) == {
+        "ok": False, "error": "Couldn't copy it: select the text and copy it yourself."}
+    copied = []
+    ai.hooks["copy_text"] = copied.append
+    assert call(ai, "copy_text", "Read the instructions") is True and copied == ["Read the instructions"]
+
+    def refuse(text):
+        raise OSError("another app has the clipboard open")
+    ai.hooks["copy_text"] = refuse
+    assert not ai.dispatch("copy_text", ["x"])["ok"]

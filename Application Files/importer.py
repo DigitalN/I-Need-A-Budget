@@ -26,9 +26,10 @@ Formats (detected from the content, not the file name):
   its rows (`parse(picked=…)`, issue #159); the next file with its name is checked again.
 - Exports of the person's old budgeting app, never imported as transactions, only learnt from:
   which payees went in which category (`learn_from_export()`). Actual Budget's transaction CSV
-  (`Account,Date,Payee,Notes,Category_Group,Category,Amount`), which also makes its categories
-  until the budget has one of yours; Actual's export zip (`db.sqlite` + `metadata.json`, read from
-  a copy, read-only); YNAB's register (`… - Register.csv`, in YNAB's export zip or loose, as Safari
+  (`Account,Date,Payee,Notes,Category_Group,Category,Amount`; its Notes are the bank's text only
+  when SimpleFIN's), which also makes its categories until the budget has one of yours; Actual's
+  export zip (`db.sqlite` + `metadata.json`, read from a copy, read-only; the bank's text is
+  `imported_description`, else the payee, never the notes); YNAB's register (`… - Register.csv`, in YNAB's export zip or loose, as Safari
   unzips downloads; tab-separated for a currency written with a decimal comma). YNAB's `Plan.csv`
   is the AI assistant's (issue #212): the app ignores it. Exports teach only categories the budget
   has, by name and old names.
@@ -379,7 +380,7 @@ def parse(path, conn=None, picked=None):
 
 
 def _parse(path, conn, picked=None):
-    if path.suffix.lower() in EXPORT_SUFFIXES or zipfile.is_zipfile(path):
+    if path.suffix.lower() in EXPORT_SUFFIXES:
         return _parse_zip(path)
     text = read_text(path)
     fmt = detect(text)
@@ -937,7 +938,8 @@ def csv_account(conn, layout_id, key, rows, balance):
 
 
 def _parse_actual(text):
-    """Actual's transaction CSV. Its Notes hold the bank's text (_actual_description)."""
+    """Actual's transaction CSV. Its Notes hold the bank's text when SimpleFIN brought the row in, else the person's
+    own notes (_actual_description): then the payee's name is what it learns from."""
     reader = csv.DictReader(io.StringIO(text))
     out = []
     for r in reader:
@@ -1047,7 +1049,7 @@ def _parse_zip(path):
 # Actual's own schema: when Actual changes it, this changes with it. A split line without a payee of its own has
 # its parent's.
 _ACTUAL_ROWS = """
-SELECT t.date, t.amount, t.notes, t.imported_description, p.name AS payee, p.transfer_acct,
+SELECT t.date, t.amount, t.imported_description, p.name AS payee, p.transfer_acct,
        c.name AS category, c.is_income, a.name AS account
 FROM transactions t
 JOIN accounts a ON a.id = t.acct
@@ -1063,7 +1065,7 @@ WHERE t.tombstone = 0 AND t.isParent = 0 AND a.offbudget = 0 AND COALESCE(t.star
 def _parse_actual_db(path):
     """Actual's budget, from a copy opened read-only: its transactions in budget accounts, split lines and not their
     parents. A transfer between accounts (its payee is one: transfer_acct) teaches nothing; an income category teaches
-    Income. The bank's text is imported_description, else the notes (_actual_description), else the payee."""
+    Income. The bank's text is imported_description, else the payee's name: never the notes, the person's own."""
     try:
         conn = sqlite3.connect(f"{Path(path).as_uri()}?mode=ro", uri=True)
         try:
@@ -1073,14 +1075,14 @@ def _parse_actual_db(path):
     except sqlite3.Error as e:
         raise ImportError_(f"This Actual Budget export's database isn't one the app can read ({e}).") from None
     out = []
-    for day, amount, notes, imported, payee, transfer, category, income, account in rows:
+    for day, amount, imported, payee, transfer, category, income, account in rows:
         if transfer or not category:
             continue
         try:
             when = parse_date(str(day))
         except ValueError:
             continue
-        description = (imported or "").strip() or _actual_description(notes) or (payee or "")
+        description = (imported or "").strip() or (payee or "")  # its notes are the person's own
         out.append({"date": when, "amount": int(amount or 0), "payee": payee or "", "description": description,
                     "group": "", "category": category, "account": account or "", "income": bool(income)})
     return Parsed("actual", actual_rows=out, kind="actual_db")
@@ -1677,14 +1679,21 @@ def learn_from_export(conn, parsed):
     return {"examples": examples, "already_learnt": already, "categories_created": created, "skipped": skipped}
 
 
+_PROVINCES = ("AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT")
+
+
 def _actual_description(notes):
-    """Actual's Notes hold the bank's text. Rows that came through SimpleFIN look like
-    "2%  SQ *CORNER BAKERY CALGARY AB Fast Food (Quick Service)": drop the reward
-    rate in front and the aggregator's category after the province."""
-    text = re.sub(r"^\d+(\.\d+)?%\s+", "", str(notes or "").strip())
+    """The bank's text in Actual's Notes, or "" when they're the person's own (tags like "#gift", a note): only the
+    text SimpleFIN puts there counts, "2%  SQ *CORNER BAKERY CALGARY AB Fast Food (Quick Service)" (a reward rate
+    in front) or "SAMPLE CAFE CALGARY AB" (a province's code after the merchant and town). The rate in front and the
+    aggregator's category after the province are dropped."""
+    text = str(notes or "").strip()
+    rated = re.match(r"^\d+(\.\d+)?%\s+", text)
+    text = text[rated.end():] if rated else text
     tokens = text.split()
+    if any(t.startswith("#") for t in tokens):
+        return ""
     for i in range(len(tokens) - 1, 0, -1):
-        if tokens[i] in ("AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT") \
-                and i < len(tokens) - 1:
+        if tokens[i] in _PROVINCES:
             return " ".join(tokens[:i + 1])
-    return text
+    return text if rated else ""

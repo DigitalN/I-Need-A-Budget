@@ -171,6 +171,7 @@ class BudgetApp:
             "sync_folders": self._sync_folders,
             "open_folder": self._open_folder,
             "trash": self._computer.trash,
+            "copy_text": self._computer.copy_text,
         })
         # One look at the budget folder at a time: the watcher's round, or the page's as it quits (_look_before_quit).
         # Neither waits on the window's thread inside it, as a quit there (_back_up) waits for it.

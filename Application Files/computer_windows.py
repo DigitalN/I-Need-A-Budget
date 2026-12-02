@@ -653,23 +653,61 @@ class Windows(Computer):
             raise ValueError(f"Not a web page: {url}")
         os.startfile(str(url))
 
-    def trash(self, path):
-        """The shell's own delete with undo (SHFileOperationW, FOF_ALLOWUNDO): into the Recycle Bin. Where there's
-        none (some network drives), Windows asks before deleting it for good (FOF_WANTNUKEWARNING)."""
+    def copy_text(self, text):
+        """The clipboard as Unicode text (CF_UNICODETEXT), from any thread."""
         import ctypes
         from ctypes import wintypes
+
+        user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+        user32.OpenClipboard.argtypes, user32.SetClipboardData.argtypes = [wintypes.HWND], [wintypes.UINT, wintypes.HANDLE]
+        user32.SetClipboardData.restype = wintypes.HANDLE
+        kernel32.GlobalAlloc.argtypes, kernel32.GlobalAlloc.restype = [wintypes.UINT, ctypes.c_size_t], wintypes.HGLOBAL
+        kernel32.GlobalLock.argtypes, kernel32.GlobalLock.restype = [wintypes.HGLOBAL], ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes, kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL], [wintypes.HGLOBAL]
+        CF_UNICODETEXT, GMEM_MOVEABLE = 13, 0x0002
+        data = str(text).encode("utf-16-le") + b"\0\0"
+        if not user32.OpenClipboard(None):
+            raise OSError("another app has the clipboard open")
+        try:
+            user32.EmptyClipboard()
+            handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+            pointer = kernel32.GlobalLock(handle) if handle else None
+            if not pointer:
+                raise OSError("no memory for the clipboard")
+            ctypes.memmove(pointer, data, len(data))
+            kernel32.GlobalUnlock(handle)
+            if not user32.SetClipboardData(CF_UNICODETEXT, handle):
+                kernel32.GlobalFree(handle)
+                raise OSError("the clipboard refused it")
+        finally:
+            user32.CloseClipboard()
+
+    def trash(self, path):
+        """The shell's own delete with undo (SHFileOperationW, FOF_ALLOWUNDO): into the Recycle Bin. Never a dialog,
+        and never a delete for good: a folder whose drive has no Recycle Bin (some network and cloud drives) is
+        refused before anything's tried (SHQueryRecycleBinW on the drive's root)."""
+        import ctypes
+        from ctypes import wintypes
+
+        class SHQUERYRBINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("i64Size", ctypes.c_longlong), ("i64NumItems", ctypes.c_longlong)]
 
         class SHFILEOPSTRUCTW(ctypes.Structure):
             _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
                         ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
                         ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
 
-        FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI, FOF_WANTNUKEWARNING = (
-            3, 0x4, 0x10, 0x40, 0x400, 0x4000)
-        op = SHFILEOPSTRUCTW(None, FO_DELETE, str(Path(path).resolve()) + "\0", None,
-                             FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING,
-                             False, None, None)
-        result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+        folder = Path(path).resolve()
+        info = SHQUERYRBINFO(ctypes.sizeof(SHQUERYRBINFO), 0, 0)
+        shell32 = ctypes.windll.shell32
+        shell32.SHQueryRecycleBinW.restype = ctypes.c_long
+        found = shell32.SHQueryRecycleBinW(folder.anchor, ctypes.byref(info))
+        if found != 0:
+            raise OSError(f"its drive has no Recycle Bin (error {found & 0xFFFFFFFF:#x})")
+        FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI = 3, 0x4, 0x10, 0x40, 0x400
+        op = SHFILEOPSTRUCTW(None, FO_DELETE, str(folder) + "\0", None,
+                             FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI, False, None, None)
+        result = shell32.SHFileOperationW(ctypes.byref(op))
         if result or op.fAnyOperationsAborted:
             raise OSError(f"the Recycle Bin refused it (error {result:#x})" if result else "it was called off")
 

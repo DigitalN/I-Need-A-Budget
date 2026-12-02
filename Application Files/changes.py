@@ -940,7 +940,7 @@ class _Side:
     def _actual(self):
         n = len(self.side.examples - self.start.examples)
         if n:
-            self.add("actual", f"Learnt categories from an Actual export ({_plural(n, 'example')})")
+            self.add("actual", f"Learnt from an old budgeting app's export ({_plural(n, 'example')})")
 
     # ── titles ──
 

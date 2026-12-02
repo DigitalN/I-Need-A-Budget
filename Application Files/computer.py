@@ -146,6 +146,11 @@ class Computer:
         """In the person's browser: the app itself never goes online but to update."""
         raise NotImplementedError
 
+    def copy_text(self, text):
+        """Puts text on the clipboard: Copy on Bring your budget over, when the page's own copy didn't (issue #212).
+        Raises OSError when it can't."""
+        raise NotImplementedError
+
     def trash(self, path):
         """A file or folder into the Trash (the Recycle Bin on Windows), where the person can take it back:
         Set up with AI once its setup file went in, or on Skip (issue #212). Raises OSError when it can't."""

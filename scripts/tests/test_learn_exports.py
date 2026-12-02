@@ -149,14 +149,14 @@ def actual_zip(folder, name="2026-12-16-Sample Budget.zip"):
         INSERT INTO transactions VALUES
           ('t1', 0, 0, 'chq', 'food', -8520, 'p1', 'SAMPLE GROCER CALGARY AB', 20261215, NULL, NULL, 0, 0, NULL, 1),
           ('t2', 0, 0, 'chq', 'old', -4000, 'p3', NULL, 20261214, NULL, 'SAMPLE GROCER #12', 0, 0, NULL, 1),
-          ('t3', 0, 0, 'chq', 'pay', 150000, 'p2', NULL, 20261213, NULL, NULL, 0, 0, NULL, 1),
+          ('t3', 0, 0, 'chq', 'pay', 150000, 'p2', '#paycheque', 20261213, NULL, NULL, 0, 0, NULL, 1),
           ('t4', 0, 0, 'chq', NULL, -30000, 'px', NULL, 20261212, NULL, NULL, 0, 0, NULL, 1),
           ('t5', 0, 0, 'chq', 'start', 200000, 'p2', NULL, 20261201, NULL, NULL, 1, 0, NULL, 1),
           ('t6', 0, 0, 'chq', 'food', -999, 'p1', NULL, 20261211, NULL, NULL, 0, 1, NULL, 1),
           ('t7', 0, 0, 'inv', 'food', -777, 'p1', NULL, 20261210, NULL, NULL, 0, 0, NULL, 1),
           ('t8', 1, 0, 'chq', NULL, -5250, 'p1', NULL, 20261209, NULL, NULL, 0, 0, NULL, 1),
           ('t9', 0, 1, 'chq', 'food', -4000, NULL, NULL, 20261209, NULL, NULL, 0, 0, 't8', 1),
-          ('t10', 0, 1, 'chq', 'fun', -1250, NULL, NULL, 20261209, NULL, NULL, 0, 0, 't8', 1);
+          ('t10', 0, 1, 'chq', 'fun', -1250, NULL, 'popcorn for the kids', 20261209, NULL, NULL, 0, 0, 't8', 1);
     """)
     conn.commit()
     conn.close()
@@ -184,13 +184,41 @@ def test_actuals_export_zip_is_read_from_a_copy_read_only(app):
     assert call(app, "import_files", [str(path)])["learnt"]["examples"] == 0
 
 
-def test_the_bank_text_is_imported_description_then_notes_then_payee(tmp_path):
+def test_the_zips_bank_text_is_imported_description_else_the_payee_never_the_notes(tmp_path):
+    """Actual's notes are the person's own (tags like #gift): the review of #212 found its demo budget teaching
+    payees named after them."""
     path = actual_zip(tmp_path)
     rows = {r["amount"]: r["description"] for r in importer.parse(path).actual_rows}
-    assert rows[-8520] == "SAMPLE GROCER CALGARY AB"     # notes, as _actual_description reads them
-    assert rows[-4000] in ("SAMPLE GROCER #12", "Sample Grocer")
-    assert rows[150000] == "Sample Employer"              # the payee
+    assert rows[-8520] == "Sample Grocer"          # notes there, but not read
+    assert rows[150000] == "Sample Employer"        # a #tag in its notes
+    assert rows[-1250] == "Sample Grocer"           # a note of the person's own, on a split line (its parent's payee)
+    assert "SAMPLE GROCER #12" in [r["description"] for r in importer.parse(path).actual_rows]  # imported_description
     assert sorted(rows) == [-8520, -4000, -1250, 150000]
+
+
+def test_actuals_notes_are_bank_text_only_when_simplefin_wrote_them():
+    read = importer._actual_description
+    assert read("2%  SQ *SAMPLE BAKERY CALGARY AB Fast Food (Quick Service)") == "SQ *SAMPLE BAKERY CALGARY AB"
+    assert read("SAMPLE CAFE CALGARY AB") == "SAMPLE CAFE CALGARY AB"
+    assert read("1.5%  SAMPLE STORE 123") == "SAMPLE STORE 123"
+    for own in ("#gift", "#home-improvement", "birthday present for a friend", "Groceries", "",
+                "SAMPLE CAFE CALGARY AB #work"):
+        assert read(own) == "", own
+
+
+TAGGED_CSV = """Account,Date,Payee,Notes,Category_Group,Category,Amount,Split_Amount,Cleared
+Sample Chequing,2026-12-15,Sample Grocer,#groceries,Everyday,Groceries,-85.20,0,Cleared
+Sample Chequing,2026-12-14,Sample Grocer,for the party on saturday,Everyday,Groceries,-40.00,0,Cleared
+Sample Chequing,2026-12-13,Sample Bakery,2%  SQ *SAMPLE BAKERY CALGARY AB Fast Food,Everyday,Groceries,-6.00,0,Cleared
+"""
+
+
+def test_actuals_csv_with_the_persons_own_notes_learns_the_payees(app):
+    categories(app, {"Everyday": ["Groceries"]})
+    call(app, "import_files", [str(write(app.test_downloads, "Actual export.csv", TAGGED_CSV))])
+    payees = {e[0] for e in examples(app)}
+    assert "Sample Grocer" in payees and not any("party" in p.lower() or "groceries" == p.lower() for p in payees)
+    assert any("Bakery" in p for p in payees)  # SimpleFIN's text, read as the bank's
 
 
 def test_a_zip_that_isnt_an_export_says_so(app):
@@ -246,3 +274,12 @@ def test_two_exports_at_once_add_up_in_one_toast(app):
     categories(app, {"Everyday": ["Groceries"], "Bills": ["Household"]})
     learnt = call(app, "import_files", [str(ynab_zip(app.test_downloads)), str(actual_zip(app.test_downloads))])["learnt"]
     assert learnt["filename"].count(".zip") == 2 and learnt["examples"] == len(examples(app))
+
+
+def test_a_spreadsheet_isnt_called_a_zip(app):
+    """An .xlsx is a zip inside: only a .zip goes to the export reader."""
+    path = app.test_downloads / "Sample budget.xlsx"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("xl/workbook.xml", "<workbook/>")
+    [error] = call(app, "import_files", [str(path)])["errors"]
+    assert "zip" not in error["error"]

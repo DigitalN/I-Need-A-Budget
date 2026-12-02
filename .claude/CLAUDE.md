@@ -115,8 +115,9 @@ All in `Application Files/`:
   `called_off` when Windows doesn't log off after all), `quit`,
   `bring_forward`, `on_main_thread`; opening a folder, file or web page; `trash` (Set up with AI into
   the Trash: `NSFileManager trashItemAtURL` on a Mac, the shell's `SHFileOperationW` with
-  `FOF_ALLOWUNDO` on Windows, which asks before deleting for good where there's no Recycle Bin;
-  OSError when it can't); where the app is
+  `FOF_ALLOWUNDO` on Windows, never a dialog and never a delete for good: a drive with no Recycle
+  Bin, `SHQueryRecycleBinW`, is refused; OSError when it can't); `copy_text` (NSPasteboard, Windows'
+  CF_UNICODETEXT: Copy's last resort, after the page's own copy and the Clipboard API); where the app is
   installed, moving it there and relaunching; the update token's keeper, `curl`, `gh`, and the
   update's steps (`why_updates_off`, `folder_for_update`, `take_update`: on a Mac the disk image
   and codesign, `swap_in`). `computer_mac.py` is the only file using AppKit, Foundation, objc,
@@ -229,8 +230,11 @@ All in `Application Files/`:
 - `importer.py`: detects and parses OFX/QFX/QBO from any bank, Tangerine card and bank
   CSVs, RBC's CSV (every account in one file, so a file has `parts`), CSVs set up once
   (`csvlayout.py`), and an old budgeting app's export (`LEARNT_FORMATS`, learnt from, never
-  imported as transactions, never moved into Imported Files: Actual's CSV, Actual's export zip,
-  whose `db.sqlite` is copied out and opened read-only, and YNAB's `… - Register.csv`, in its
+  imported as transactions, never moved into Imported Files: Actual's CSV, whose Notes are the
+  bank's text only when SimpleFIN wrote them (a reward rate in front, or a province's code after
+  the town: `_actual_description`; tags and notes of the person's own teach the payee's name),
+  Actual's export zip, whose `db.sqlite` is copied out and opened read-only (the bank's text is
+  `imported_description`, else the payee, never the notes), and YNAB's `… - Register.csv`, in its
   zip or loose; YNAB's `Plan.csv` is ignored: it's the AI assistant's). `learn_from_export`
   teaches only categories the budget has (by name and old names); only Actual's CSV makes the
   ones it lacks, and only until there's a category of yours (issue #212). Account matching and fingerprint dedup; it only adds rows, whose ids then
@@ -312,7 +316,9 @@ All in `Application Files/`:
   few seconds while it waits, and at a launch during setup; a file that isn't JSON waits one more
   look, until it's unchanged; a good one goes in as one big step, `_bring_over`, and the folder to
   the Trash), `skip_setup_with_ai`, `open_setup_folder`, and at Start budgeting
-  `_assign_brought_over`, from the figures kept in meta `brought_over`.
+  `_assign_brought_over`, from the figures kept in meta `brought_over`, and the Trash tried once
+  more for a folder left behind. The Trash runs on a thread of its own, outside the budget's turn
+  (`_trash_setup_folder`: the folder isn't the budget, and a log-off's save waits for the turn).
   `scripts/tests/test_setup_with_ai.py` puts the shipped instructions' example through `read`.
 - `index.html`: the whole interface, vanilla JS, no external resources. Pages: Dashboard
   (where it opens), Budget, Inbox, Transactions, Accounts, Subscriptions, Settings, plus

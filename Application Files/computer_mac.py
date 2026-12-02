@@ -239,6 +239,14 @@ class Mac(Computer):
 
         NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(url))
 
+    def copy_text(self, text):
+        from AppKit import NSPasteboard, NSPasteboardTypeString
+
+        board = NSPasteboard.generalPasteboard()
+        board.clearContents()
+        if not board.setString_forType_(str(text), NSPasteboardTypeString):
+            raise OSError("the clipboard refused it")
+
     def trash(self, path):
         from Foundation import NSURL, NSFileManager
 
