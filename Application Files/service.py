@@ -406,7 +406,9 @@ class BudgetService:
 
     @exposed
     def scan_downloads(self):
-        """Bank files, and YNAB's and Actual Budget's exports, sitting in Downloads (for first-run setup)."""
+        """Bank files, and YNAB's and Actual Budget's exports, sitting in Downloads (for first-run setup).
+        `brought_over`: categories have come over from an old app (an export or a setup file), so 1. Files has no
+        Back to "Coming from another budgeting app?", which isn't asked again."""
         found = []
         for path in self._candidates(self.settings.downloads_dir(), exports=True):
             item = self._describe_file(path)
@@ -414,7 +416,8 @@ class BudgetService:
                 found.append(item)
         found.sort(key=lambda i: (bool(i.get("refused")), i["format"] in importer.LEARNT_FORMATS, i.get("account_name") or "",
                                   i.get("first_date") or ""))
-        return {"folder": str(self.settings.downloads_dir()), "files": found}
+        return {"folder": str(self.settings.downloads_dir()), "files": found,
+                "brought_over": self.db.get_meta(BROUGHT_OVER) is not None}
 
     @exposed
     def import_files(self, paths, archive=True):

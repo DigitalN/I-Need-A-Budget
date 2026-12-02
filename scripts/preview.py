@@ -81,6 +81,17 @@ def prepare(data):
     return settings
 
 
+def open_folder(path, platform):
+    """The folder in Finder (`open`), or in File Explorer on a real Windows machine; pretending to be Windows
+    elsewhere (`--platform windows`), only the log says it."""
+    print(f"Open: {path}", flush=True)
+    if platform == "windows" and sys.platform == "win32":
+        os.startfile(str(path))
+    elif platform == "mac" and sys.platform == "darwin":
+        subprocess.run(["open", str(path)], check=True)
+    return True
+
+
 def trash(data, path):
     """The preview's Trash: `<data>/Trash`, never the computer's."""
     import shutil
@@ -126,7 +137,7 @@ def main():
                              "suggested_folder": str(data.with_name(f"{data.name} budget folder"))},
         "open_license": lambda: subprocess.run(["open", "-t", str(ROOT / "LICENSE")], check=True) and True,
         "sync_folders": budget_folder.made_up_sync_folders,  # never this computer's own
-        "open_folder": lambda path: print(f"Open: {path}", flush=True) or True,  # no window on screen
+        "open_folder": lambda path: open_folder(path, args.platform),
         "trash": lambda path: trash(data, path),  # a Trash of its own, inside the preview's folder
         "copy_text": computer.this().copy_text,
     })

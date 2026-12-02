@@ -372,6 +372,8 @@ body.dragging .drop-hint { display: flex; }
 .steps { display: flex; gap: 6px; margin: 14px 0 26px; }
 .steps div { flex: 1; height: 4px; border-radius: 2px; background: var(--seg-bg); }
 .steps div.done { background: var(--accent); }
+.steps div.back { cursor: pointer; position: relative; }  /* a step already reached: click to go back to it */
+.steps div.back::before { content: ''; position: absolute; inset: -9px 0; }  /* the 4px bar is hard to hit */
 .filelist label { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--line); }
 .filelist label:last-child { border-bottom: 0; }
 .csv-sample { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 14px; }
@@ -3351,7 +3353,9 @@ async function renderOnboarding() {
     <h1>Let's set up your budget</h1></div>
     <div class="steps">${steps.map(s => `<div title="${s}"></div>`).join('')}</div>` : `<div class="row"><svg viewBox="0 0 32 32" width="34" height="34"><rect x="1" y="5" width="30" height="22" rx="5" fill="#1f9d55"/><path d="M3 9l13 9 13-9" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <h1>Let's set up your budget</h1></div>
-    <div class="steps">${steps.map((s, i) => `<div class="${i <= ob.step ? 'done' : ''}" title="${s}"></div>`).join('')}</div>`;
+    <div class="steps">${steps.map((s, i) => i < ob.step
+      ? `<div class="done back" title="${s}" data-ob="step" data-step="${i}" role="button"></div>`
+      : `<div class="${i <= ob.step ? 'done' : ''}" title="${s}"></div>`).join('')}</div>`;
   let body = '';
   if (ob.ai === 'ask') {
     body = `<h3>Coming from another budgeting app?</h3>
@@ -3368,7 +3372,7 @@ async function renderOnboarding() {
     body = `<h3>Bring your budget over</h3>
       <div class="card ai-steps">
         <div class="settings-row"><div class="what"><b>1. Open an AI assistant that can work with files on this computer, like Claude.</b></div></div>
-        <div class="settings-row"><div class="what"><b>2. Give it this folder:</b><span class="mono path">${esc(info.folder)}</span></div>
+        <div class="settings-row"><div class="what"><b>2. Give your AI access to edit this folder:</b><span class="mono path">${esc(info.folder)}</span></div>
           <button class="btn" data-ob="ai-open">Open</button></div>
         <div class="settings-row"><div class="what"><b>3. Paste this in:</b><span class="mono path ai-prompt">${esc(info.prompt)}</span></div>
           <button class="btn" data-ob="ai-copy">Copy</button></div>
@@ -3379,7 +3383,7 @@ async function renderOnboarding() {
         <span class="small">Paste this into your assistant's chat: it writes the file again, and the app looks again on its own.</span></div>
         <button class="btn" data-ob="ai-copy-problems">Copy for your assistant</button></div>` : ''}
       <div class="row" style="margin-top:16px"><span class="muted">Waiting for your assistant…</span><span class="spacer"></span>
-        <button class="btn" data-ob="ai-skip">Skip</button></div>`;
+        <button class="btn" data-ob="ai-back">Back</button><button class="btn" data-ob="ai-skip">Skip</button></div>`;
   } else if (ob.step === -1) {
     const places = ob.places || (ob.places = await call('budget_folder_places'));
     body = `<h3>Where your budget lives</h3>
@@ -3410,7 +3414,7 @@ async function renderOnboarding() {
           <span class="tag ${EXPORTS[f.format] ? 'info' : ''}">${EXPORTS[f.format] || (f.format === 'ofx' ? 'OFX' : 'CSV')}</span></label>`).join('')
         : `<div class="empty"><b>No bank files in ${esc(ob.files.folder)}</b>Download some, then look again.</div>`}</div>
       ${ob.results ? `<div class="notice info" style="margin-top:12px">${esc(ob.results)}</div>` : ''}
-      <div class="row" style="margin-top:16px"><button class="btn" data-ob="rescan">Look again</button><button class="btn" data-ob="choose">Choose files…</button><span class="spacer"></span>
+      <div class="row" style="margin-top:16px">${ob.files.brought_over ? '' : '<button class="btn" data-ob="files-back">Back</button>'}<button class="btn" data-ob="rescan">Look again</button><button class="btn" data-ob="choose">Choose files…</button><span class="spacer"></span>
         <button class="btn primary" data-ob="import">${files.some(f => !f.already_imported && !f.refused) ? 'Import and continue' : 'Continue'}</button></div>`;
   } else if (ob.step === 1) {
     await loadCategories();
@@ -3482,9 +3486,12 @@ async function onboardingAction(btn) {
   else if (a === 'ai-copy' || a === 'ai-copy-problems') {
     const copied = await copyText(a === 'ai-copy' ? ob.aiInfo.prompt : ob.aiLook.copy);
     return void toast(copied ? 'Copied' : 'Couldn\'t copy it: select the text and copy it yourself.', { error: !copied });
-  } else if (a === 'ai-skip') {
-    await call('skip_setup_with_ai');
-    ob.ai = null; ob.aiLook = null; ob.step = 0;
+  } else if (a === 'ai-skip' || a === 'ai-back') {
+    await call('skip_setup_with_ai');  // the folder to the Trash either way
+    ob.ai = a === 'ai-back' ? 'ask' : null; ob.aiLook = null; ob.step = 0;
+  } else if (a === 'files-back') { ob.ai = 'ask'; ob.way = null; ob.results = null; }
+  else if (a === 'step') {  // a step already reached, from the steps bar: as that step's Back would leave it
+    ob.step = Math.min(ob.step, Number(btn.dataset.step)); ob.needCategory = false;
   } else if (a === 'rescan') { ob.files = null; ob.results = null; }
   else if (a === 'choose') {
     const r = await call('choose_and_import');

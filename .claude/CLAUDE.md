@@ -333,7 +333,9 @@ All in `Application Files/`:
 - `index.html`: the whole interface, vanilla JS, no external resources. Pages: Dashboard
   (where it opens), Budget, Inbox, Transactions, Accounts, Subscriptions, Settings, plus
   first-run onboarding (its unnumbered "Coming from another budgeting app?" and Bring your budget
-  over are `ob.ai`; YNAB or Actual Budget sets `ob.way`, for 1. Files' notice).
+  over are `ob.ai`; YNAB or Actual Budget sets `ob.way`, for 1. Files' notice). Bring your budget over has
+  Back (to the question, the folder to the Trash as with Skip), and so has 1. Files until categories have come
+  over; the steps bar's dots go back to a step already reached, never ahead: each step's Continue does work).
 
 ## Key rules
 

@@ -607,3 +607,10 @@ def test_copy_falls_back_to_the_computers_clipboard(ai):
         raise OSError("another app has the clipboard open")
     ai.hooks["copy_text"] = refuse
     assert not ai.dispatch("copy_text", ["x"])["ok"]
+
+
+def test_one_files_back_is_offered_only_until_categories_come_over(ai):
+    """1. Files' Back to the question: gone once categories have come over, as the question isn't asked again."""
+    assert call(ai, "scan_downloads")["brought_over"] is False
+    bring(ai, good())
+    assert call(ai, "scan_downloads")["brought_over"] is True

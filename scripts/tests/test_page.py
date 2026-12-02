@@ -732,7 +732,8 @@ def test_a_file_in_another_currency_waits_in_the_inbox_with_dont_import():
 def test_every_onboarding_action_is_handled():
     """Every data-ob button does something in onboardingAction (issue #212 added the AI assistant's)."""
     acts = set(re.findall(r'data-ob="([a-z-]+)"', PAGE))
-    assert {"way-export", "ai-yes", "ai-no", "ai-notice", "ai-open", "ai-copy", "ai-copy-problems", "ai-skip"} <= acts
+    assert {"way-export", "ai-yes", "ai-no", "ai-notice", "ai-open", "ai-copy", "ai-copy-problems", "ai-skip",
+            "ai-back", "files-back", "step"} <= acts
     assert [a for a in acts if f"a === '{a}'" not in PAGE] == []
 
 
@@ -745,7 +746,7 @@ def test_the_ai_assistants_two_screens_say_what_the_issue_says():
                   "categories, amounts and payees over. In YNAB: your plan's name → Export Plan. In Actual: Settings → Export data.",
                   "Bring your budget over",
                   "1. Open an AI assistant that can work with files on this computer, like Claude.",
-                  "2. Give it this folder:", "3. Paste this in:", "Copy for your assistant", "Waiting for your assistant…",
+                  "2. Give your AI access to edit this folder:", "3. Paste this in:", "Copy for your assistant", "Waiting for your assistant…",
                   "What you share with your AI assistant goes to the company that makes it. It only needs your categories "
                   "and amounts: never share account numbers or passwords."):
         assert words in PAGE, words
@@ -761,3 +762,10 @@ def test_an_export_that_teaches_nothing_says_why_and_a_setup_files_toast_has_und
 def test_way_ones_notice_isnt_repeated_by_the_line_for_everyone_and_learnt_0_isnt_said():
     assert "${ob.way === 'export' ? '' : `<p class=\"small muted\">Coming from YNAB or Actual Budget?" in PAGE
     assert "${r.learnt.examples ? ` · learnt ${plural(r.learnt.examples, 'example')}` : ''}" in PAGE
+
+
+def test_the_steps_bar_goes_back_only_to_steps_reached():
+    """Only a dot before the current step is clickable: each step's Continue does work (imports, balances)."""
+    assert "${steps.map((s, i) => i < ob.step" in PAGE and 'data-ob="step" data-step="${i}"' in PAGE
+    assert "ob.step = Math.min(ob.step, Number(btn.dataset.step)); ob.needCategory = false;" in PAGE
+    assert "${ob.files.brought_over ? '' : '<button class=\"btn\" data-ob=\"files-back\">Back</button>'}" in PAGE
