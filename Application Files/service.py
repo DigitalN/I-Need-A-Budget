@@ -1400,8 +1400,9 @@ class BudgetService:
             if self._setup_unread != signature:
                 self._setup_unread = signature
                 return self._setup_state("waiting", file=True)
-            problems, setup = [str(e)], None
-        self._setup_unread = None
+            problems, setup = [str(e)], None  # the same file still: its problem stays until it changes (no flicker)
+        else:
+            self._setup_unread = None
         if setup is not None:
             with self.db.read() as c:
                 problems = self._setup_problems(c, setup)
@@ -2889,8 +2890,9 @@ class BudgetService:
 
     @exposed
     def learn_actual_file(self):
-        """Settings' Learn from Actual: the files chosen in the system's file dialog are learnt from (a bank file
-        is imported), and left where they are."""
+        """Settings' Learn from YNAB or Actual Budget: the files chosen in the system's file dialog are learnt from
+        (a bank file is imported, or comes back in `needs_setup` for the page to ask about, as a dropped one does),
+        and left where they are."""
         paths = self._choose_files()
         if not paths:
             return None
@@ -2964,9 +2966,10 @@ def _add_learnt(learnt, more):
 
 def _same_app(came_from, export):
     """Whether what came over (meta `brought_over`'s `from`) is from the app an export is ("YNAB", "Actual Budget"):
-    by name, trimmed, any case; Actual's also as "Actual"."""
+    by name, trimmed, any case; YNAB's also as "You Need A Budget", Actual's as "Actual"."""
     came = str(came_from or "").strip().casefold()
-    return came in ({"actual budget", "actual"} if export == "Actual Budget" else {export.casefold()})
+    return came in {"YNAB": {"ynab", "you need a budget"}, "Actual Budget": {"actual budget", "actual"}}.get(
+        export, {export.casefold()})
 
 
 def _count(n, one, many=None):

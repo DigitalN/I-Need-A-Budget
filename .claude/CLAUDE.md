@@ -146,7 +146,7 @@ All in `Application Files/`:
   when it made none, and its toast then has no Undo; a read has no `step`) or
   `{"ok": false, "error": "…"}`. Raise `UserError` (`errors.py`) for messages the user should see, in service.py, ledger.py and inbox.py alike; any other exception is logged with its traceback and shown as "Something went wrong (…). Details are in the log." Months and dates from the page are checked on the way in.
   Every request shares the budget (`turns`, budget_folder.py's `Turns`) but the budget folder's
-  (`FOLDER_REQUESTS`) and the file dialog's (`CHOOSING_REQUESTS`: Choose… and Learn from Actual,
+  (`FOLDER_REQUESTS`) and the file dialog's (`CHOOSING_REQUESTS`: Choose… and Learn from YNAB or Actual Budget,
   which take their turn once the dialog is closed; see Key rules).
   The preview and most tests drive this same class.
 - `db.py`: schema, upgrades, the shared connection behind a lock, **undo** (triggers record
@@ -848,7 +848,7 @@ Don't undo these without asking:
   they appear (or at launch) and moved into `Imported Files/`. Dropping files on the
   window also works (there's no Import files button: the maintainer removed it).
   YNAB's and Actual's exports are only learnt from, never moved, and only from onboarding's
-  1. Files, a drop or Settings' Learn from Actual: the watcher never looks inside a zip.
+  1. Files, a drop or Settings' Learn from YNAB or Actual Budget: the watcher never looks inside a zip.
 - **A bank file for an account the app hasn't seen asks** "a new account, or one you
   have?" (a replaced card has a new number) once the budget is set up and there's an
   open account of the same sort (card or bank) it could be. Dropped files ask straight
@@ -1115,7 +1115,7 @@ Don't undo these without asking:
   #153). Only cash overspending; card overspending is debt on the card whichever is chosen.
   Showing what This month covered as Assigned was offered and declined (2026-11-12).
 - **Settings is kept short** (the maintainer's mock-up): Appearance, Import from
-  Downloads, Overspending, Learn from Actual; updates, Release notes,
+  Downloads, Overspending, Learn from YNAB or Actual Budget; updates, Release notes,
   Check now (GitHub access only when needed); the budget folder (Open, Move…, issue #189);
   Open buttons for the data, imported
   files and log folders; the license line under them. Budget start, the Usual ("needs")

@@ -334,6 +334,8 @@ def test_a_half_written_file_waits_one_look_until_its_unchanged(ai):
     look = call(ai, "look_for_setup_file")
     assert look["state"] == "problems" and look["problems"] == [
         "The file isn't whole JSON yet (line 1, column 48). Write the whole file again."]  # no Python words after it
+    # The same file again: its problem stays (it flickered back to waiting every other look, the second pass of #212)
+    assert [call(ai, "look_for_setup_file")["state"] for _ in range(3)] == ["problems"] * 3
     write_setup(ai, '{"format": "I Need A Budget setup", "groups": [{')  # still being written: waits again
     assert call(ai, "look_for_setup_file")["state"] == "waiting"
     write_setup(ai, good())

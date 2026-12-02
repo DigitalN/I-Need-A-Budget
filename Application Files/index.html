@@ -3251,7 +3251,7 @@ async function renderSettings() {
         ${row('Appearance', '', `<div class="seg" id="theme">${['system', 'light', 'dark'].map(t => `<button data-theme-set="${t}" aria-pressed="${settings.theme === t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>`)}
         ${row('Import from Downloads', 'Automatically import files from your Downloads folder.', toggle('auto_import'))}
         ${row('Overspending', OVERSPENDING[settings.overspending][1], `<div class="seg">${Object.entries(OVERSPENDING).map(([k, [label]]) => `<button data-overspending="${k}" aria-pressed="${settings.overspending === k}">${label}</button>`).join('')}</div>`)}
-        ${row('Learn from an Actual Budget export', 'Its categories and which payees went where.', '<button class="btn" data-act="learn-actual">Choose file…</button>')}
+        ${row('Learn from YNAB or Actual Budget', 'Which payees went to which category, from its export', '<button class="btn" data-act="learn-actual">Choose file…</button>')}
       </div>
       <div class="card">
         ${row('Check for updates at launch', `<span id="update-text">${esc(updText)}</span>`, toggle('update_automatically'))}
@@ -3278,9 +3278,16 @@ async function settingsAction(btn) {
   } else if (act === 'check-updates') await checkForUpdates();
   else if (act === 'open') { await call('window_action', [btn.dataset.what]); return; }
   else if (act === 'learn-actual') {
+    // An export says what it taught as setup does (learntText); a bank file is imported or asked about, as a drop is
+    lastStep = null;
     const r = await call('learn_actual_file');
-    if (r && r.learnt) toast(r.learnt.payees ? `Learnt ${plural(r.learnt.payees, 'payee')} from ${r.learnt.source}${r.rechecked ? `, and categorized ${r.rechecked} waiting transactions` : ''}`
-      : `Nothing new to learn from ${r.learnt.source}`, r.learnt.examples ? { action: undoAction } : {});
+    if (r) {
+      const message = importMessage(r), waiting = r.needs_setup || [];
+      const text = [message && message.text, (r.results || []).length && r.learnt ? learntText(r.learnt) : ''].filter(Boolean).join(' · ');
+      if (waiting.length) await setupFiles(waiting, text ? { text, inbox: message && message.inbox, error: message && message.error } : null);
+      else if (text && message && (message.inbox || message.error)) importToast({ ...message, text });
+      else if (text) toast(text, lastStep !== null ? { long: true, action: undoAction } : {});
+    }
   }
   await renderSettings();
 }
@@ -3567,7 +3574,7 @@ async function onboardingAction(btn) {
     const path = a === 'folder-new' ? suggested : await pickFolder(suggested);
     const done = path && await placeBudget(path);
     if (done !== 'moved') return;  // nothing chosen, or the budget there was opened (openBudget drew what's next)
-    ob.ai = 'ask';  // a new budget: Coming from YNAB or Actual Budget? (issue #212)
+    ob.ai = 'ask'; ob.results = null;  // a new budget: Coming from another budgeting app? (issue #212)
   } else if (a === 'folder-open') {
     const path = await pickFolder(((ob.places || [])[0] || {}).folder || state.boot.app.suggested_folder);
     if (!path) return;
@@ -3654,7 +3661,7 @@ async function onboardingAction(btn) {
       const day = el.dataset.obDate ? { date: el.dataset.obDate } : {};
       await call('set_balance', { account_id: Number(el.dataset.obBalance), cents, in_favour: inFavour(el.dataset.obBalance), ...day });
     }
-    ob.step = 3;
+    ob.step = 3; ob.results = null;
   } else if (a === 'finish') {
     state.boot = await call('finish_onboarding', [$('#ob-start').value]);
     $('#onboard').hidden = true;
@@ -3708,7 +3715,10 @@ function learntText(l) {
 function assignedFrom(os, start) {
   const first = (os.brought_months || []).find(m => m >= start);
   if (!os.brought_from || !first) return '';
-  return `${os.brought_from}'s Assigned amounts go in from ${first === os.current ? 'this month' : monthLong(first)} on.`;
+  const when = `go in from ${first === os.current ? 'this month' : monthLong(first)} on.`;
+  const app = /^(ynab|you need a budget)$/i.test(os.brought_from.trim()) ? 'YNAB'
+    : /^actual( budget)?$/i.test(os.brought_from.trim()) ? 'Actual Budget' : null;  // service._same_app's names
+  return app ? `${app}'s Assigned amounts ${when}` : `The Assigned amounts brought over ${when}`;
 }
 function summarizeImport(r) {
   const parts = [];

@@ -882,11 +882,16 @@ def test_step_4_says_when_the_old_budgets_assigned_amounts_go_in():
 const os = { brought_from: 'YNAB', brought_months: ['2026-10', '2026-11', '2026-12'], current: '2026-12' };
 console.log(JSON.stringify([assignedFrom(os, '2026-09'), assignedFrom(os, '2026-11'), assignedFrom(os, '2026-12'),
   assignedFrom({ ...os, brought_months: ['2026-10'] }, '2026-11'), assignedFrom({ brought_from: null, brought_months: [] }, '2026-11'),
-  assignedFrom({ brought_from: 'YNAB', brought_months: [], current: '2026-12' }, '2026-11')]));
+  assignedFrom({ brought_from: 'YNAB', brought_months: [], current: '2026-12' }, '2026-11'),
+  assignedFrom({ ...os, brought_from: 'Spreadsheet' }, '2026-09'), assignedFrom({ ...os, brought_from: ' actual ' }, '2026-09'),
+  assignedFrom({ ...os, brought_from: 'You Need A Budget' }, '2026-09')]));
 """)
     assert got == ["YNAB's Assigned amounts go in from October 2026 on.",
                    "YNAB's Assigned amounts go in from November 2026 on.",
-                   "YNAB's Assigned amounts go in from this month on.", "", "", ""]
+                   "YNAB's Assigned amounts go in from this month on.", "", "", "",
+                   "The Assigned amounts brought over go in from October 2026 on.",
+                   "Actual Budget's Assigned amounts go in from October 2026 on.",
+                   "YNAB's Assigned amounts go in from October 2026 on."]
     assert "line.textContent = assignedFrom(ob.os, ob.start); line.hidden = !line.textContent;" in PAGE
 
 
@@ -914,3 +919,26 @@ def test_every_setup_screen_shows_what_a_drop_did():
     for title in ("Coming from another budgeting app?", "Bring your budget over from YNAB or Actual Budget",
                   "1. Bring in your bank files", "2. Your categories", "3. Balances", "4. When should the budget start?"):
         assert "esc(ob.results)" in named[title], title
+
+
+def test_every_screen_change_in_setup_clears_or_sets_the_notice():
+    """The second pass of #212: a drop's notice on 3. Balances carried over to 4. Start. Each action that moves to
+    another screen sets ob.results (saidWithUndo) or clears it, on its line or just before."""
+    start = PAGE.index("async function onboardingAction(btn) {")
+    lines = PAGE[start:PAGE.index("\n}\n", start)].splitlines()
+    for i, line in enumerate(lines):
+        if re.search(r"ob\.(step|ai) = (?!=)", line):
+            near = " ".join(lines[max(0, i - 6):i + 2])
+            assert "ob.results" in near or "saidWithUndo" in near, line.strip()
+    assert "ob.step = 3; ob.results = null;" in PAGE
+
+
+def test_settings_learns_from_either_apps_export_and_handles_a_bank_file():
+    """The second pass of #212: the row says both apps; what it learnt reads as setup's (learntText, skipped rows
+    too); a bank file chosen there is asked about (setupFiles) or said, as a dropped one is."""
+    assert "row('Learn from YNAB or Actual Budget', 'Which payees went to which category, from its export'" in PAGE
+    assert "Learn from an Actual Budget export" not in PAGE
+    start = PAGE.index("else if (act === 'learn-actual') {")
+    handler = PAGE[start:PAGE.index("\n  }\n", start)]
+    assert "importMessage(r)" in handler and "learntText(r.learnt)" in handler
+    assert "await setupFiles(waiting," in handler and "lastStep = null;" in handler

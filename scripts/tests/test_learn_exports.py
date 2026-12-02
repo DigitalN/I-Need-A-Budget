@@ -367,4 +367,5 @@ def test_the_same_app_is_known_by_its_name_in_any_case():
     import service
     assert service._same_app(" ynab ", "YNAB") and service._same_app("Actual", "Actual Budget")
     assert service._same_app("ACTUAL BUDGET", "Actual Budget") and not service._same_app("Spreadsheet", "YNAB")
+    assert service._same_app("You Need A Budget", "YNAB") and not service._same_app("You Need A Budget", "Actual Budget")
     assert not service._same_app(None, "YNAB") and not service._same_app("YNAB", "Actual Budget")
