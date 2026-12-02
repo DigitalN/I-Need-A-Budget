@@ -568,7 +568,10 @@ All in `Application Files/`:
   "Bring over from YNAB", undo text "YNAB's categories are deleted, and yours come back."); Keep mine
   only teaches payees (a setup file is set aside: its folder to the Trash). `import_files` answers
   `ask_replace` and imports nothing until it's called again with `replace`; `look_for_setup_file`
-  answers state "replace". After setting up an export only teaches, never asking. An export with a plan goes in with its payee learning as one big step
+  answers state "replace". An export from the app categories already came over from (`brought_over`'s
+  `from`, by name in any case; "Actual" is Actual Budget) only teaches, never asking: "Learnt 12 payees
+  from YNAB" (payees, each once). After setting up an export only teaches, never asking. What a step
+  did is a notice on the screen it lands on, and a toast too only when it has Undo (`saidWithUndo`). An export with a plan goes in with its payee learning as one big step
   (`_bring_exports`); without one (YNAB's All Accounts export, Actual's CSV) it makes the categories
   its transactions name under the same rule. The assistant gets only `Set up with AI` in the budget
   folder; budget_folder.py never looks inside it (it reads only `*.inab` at the top, and moves only

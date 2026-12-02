@@ -476,7 +476,7 @@ def test_no_category_of_yours_always_has_a_way_forward():
     Payments if there is one; the category picker says where they're made."""
     import service
     assert f"const NEED_A_CATEGORY = '{service.NEED_A_CATEGORY}';" in PAGE
-    assert "ob.needCategory = ob.step === 1 && !hasOwnCategory();" in PAGE and "if (!ob.needCategory) ob.step += 1;" in PAGE
+    assert "ob.needCategory = ob.step === 1 && !hasOwnCategory();" in PAGE and "if (!ob.needCategory) { ob.step += 1;" in PAGE
     assert '<p class="small neg" id="ob-need" style="margin:8px 0 0">${esc(NEED_A_CATEGORY)}</p>' in PAGE
     assert "$('#ob-need').hidden = !ob.needCategory;" in PAGE  # it goes as soon as there's one
     assert "ob.step = Math.max(0, ob.step - 1); ob.needCategory = false;" in PAGE  # Back still works
@@ -740,13 +740,13 @@ def test_every_onboarding_action_is_handled():
 def test_the_ai_assistants_two_screens_say_what_the_issue_says():
     for words in ("Coming from another budgeting app?", "YNAB or Actual Budget",
                   "Bring your categories, amounts and payees over from its export.", "Another app or a spreadsheet",
-                  "An AI assistant, like Claude, brings your categories and amounts over.", "No, start from scratch",
-                  "YNAB's export doesn't have your targets. To bring them over as Budgeted amounts, use an AI assistant instead.",
+                  "Bring your categories and amounts over with an AI assistant, like Claude.", "No, start from scratch",
+                  "YNAB's export doesn't have your targets. To bring them over as Budgeted, use an AI assistant instead.",
                   "Use an AI assistant", "Bring your budget over from YNAB or Actual Budget",
                   "Download your old budget's export: in YNAB, your plan's name → Export Plan; in Actual, Settings → Export "
                   "data. It shows below once it's in Downloads, or drop it on this window.", "No export in Downloads yet",
                   "Bring it over",
-                  "Bring your budget over",
+                  "Bring your budget over with an AI assistant", "No bank files in Downloads yet",
                   "1. Open an AI assistant that can work with files on this computer, like Claude.",
                   "2. Give your AI access to edit this folder:", "3. Paste this in:", "Copy for your assistant", "Waiting for your assistant…",
                   "What you share with your AI assistant goes to the company that makes it. It only needs your categories "
@@ -758,11 +758,11 @@ def test_the_ai_assistants_two_screens_say_what_the_issue_says():
 
 def test_an_export_that_teaches_nothing_says_why_and_a_setup_files_toast_has_undo():
     assert "for categories you don't have" in PAGE
-    assert "toast(look.message, { long: true, action: undoAction });" in PAGE
+    assert "saidWithUndo(look.message);" in PAGE  # a notice on 1. Files, and the toast with Undo
 
 
 def test_learnt_0_isnt_said_and_one_files_is_bank_files_only():
-    assert "${r.learnt.examples ? ` · learnt ${plural(r.learnt.examples, 'example')}` : ''}" in PAGE
+    assert "if (r.learnt) parts.push(learntText(r.learnt));" in PAGE and "learnt ${plural(r.learnt.examples" not in PAGE
     assert "Coming from YNAB or Actual Budget? Drop its export here too" not in PAGE  # the export has its own screen
     assert "Your old budget" not in PAGE
 
@@ -777,7 +777,9 @@ def test_the_steps_bar_goes_back_only_to_steps_reached():
 def test_back_after_something_came_over_asks_before_starting_over():
     assert "title: 'Start over?'" in PAGE and "await call('start_over');" in PAGE
     assert "is removed: its categories, amounts and the payees it taught. Your bank files stay." in PAGE
-    assert "{ label: 'Keep it', value: 'keep' }, { label: 'Start over', value: 'over', primary: true }" in PAGE
+    # red, as Delete is; the toast has Undo and the question screen says it too
+    assert "{ label: 'Keep it', value: 'keep' }, { label: 'Start over', value: 'over', danger: true }" in PAGE
+    assert "saidWithUndo(`Removed what came over from ${from}.`);" in PAGE
 
 
 def test_the_export_screen_has_a_radio_per_export_and_waits_for_a_pick():
@@ -825,7 +827,7 @@ def test_an_export_dropped_on_the_new_screens_is_bring_it_over():
     stayed put. Now it moves on to 1. Files with a toast that has Undo (the drop's step), the AI folder to the Trash."""
     assert "if (!$('#onboard').hidden && payload.learnt && ['ask', 'export', 'wait'].includes(ob.ai) && !payload.auto) {" in PAGE
     assert "if (ob.ai === 'wait') call('skip_setup_with_ai');" in PAGE
-    assert "if ('step' in payload) lastStep = payload.step;" in PAGE
+    assert "lastStep = 'step' in payload ? payload.step : null;" in PAGE
 
 
 def test_choose_files_asks_before_replacing_categories_of_yours():
@@ -851,3 +853,52 @@ def test_one_files_says_continue_unless_a_ticked_file_will_be_imported_and_tags_
     assert "!f.already_imported && !f.refused && !f.needs_setup) ? 'Import and continue' : 'Continue'" in PAGE
     assert "$$('input[data-file]', root).some(b => b.checked) ? 'Import and continue' : 'Continue'" in PAGE
     assert "({ '.qfx': 'QFX', '.qbo': 'QBO' })" in PAGE
+
+
+def test_what_an_export_did_counts_payees_and_says_keep_mine():
+    """#212's validation, part 2: payees learnt, each once, never "learnt 0 examples from <zip>"."""
+    got = _run_node(_js("plural", "learntText") + """
+const cases = [
+  { brought: 'Brought over 2 category groups, 5 categories and 3 months of amounts from YNAB', payees: 12 },
+  { brought: 'Brought over 1 category group, 1 category and 1 month of amounts from YNAB', payees: 0 },
+  { kept: true, payees: 12, source: 'YNAB', skipped: 40 },
+  { kept: true, payees: 0, source: 'YNAB' },
+  { payees: 1, source: 'Actual Budget' },
+  { payees: 0, source: 'YNAB' },
+  { payees: 3, source: 'YNAB', skipped: 2 },
+];
+console.log(JSON.stringify(cases.map(learntText)));
+""")
+    assert got == ["Brought over 2 category groups, 5 categories and 3 months of amounts from YNAB · learnt 12 payees",
+                   "Brought over 1 category group, 1 category and 1 month of amounts from YNAB",
+                   "Kept your categories · learnt 12 payees from YNAB", "Kept your categories",
+                   "Learnt 1 payee from Actual Budget", "Nothing new to learn from YNAB",
+                   "Learnt 3 payees from YNAB · 2 rows for categories you don't have"]
+
+
+def test_step_4_says_when_the_old_budgets_assigned_amounts_go_in():
+    """The first of the old budget's months at or after the start (service._assign_brought_over's F)."""
+    got = _run_node(_js("monthLong", "assignedFrom") + """
+const os = { brought_from: 'YNAB', brought_months: ['2026-10', '2026-11', '2026-12'], current: '2026-12' };
+console.log(JSON.stringify([assignedFrom(os, '2026-09'), assignedFrom(os, '2026-11'), assignedFrom(os, '2026-12'),
+  assignedFrom({ ...os, brought_months: ['2026-10'] }, '2026-11'), assignedFrom({ brought_from: null, brought_months: [] }, '2026-11'),
+  assignedFrom({ brought_from: 'YNAB', brought_months: [], current: '2026-12' }, '2026-11')]));
+""")
+    assert got == ["YNAB's Assigned amounts go in from October 2026 on.",
+                   "YNAB's Assigned amounts go in from November 2026 on.",
+                   "YNAB's Assigned amounts go in from this month on.", "", "", ""]
+    assert "line.textContent = assignedFrom(ob.os, ob.start); line.hidden = !line.textContent;" in PAGE
+
+
+def test_a_step_says_what_it_did_once():
+    """One rule for results: a notice on the screen you land on, and a toast too only with Undo (#212's validation)."""
+    assert "function saidWithUndo(text) {\n  ob.results = text;\n  if (lastStep !== null) toast(text, { long: true, action: undoAction });" in PAGE
+    assert "toast(ob.results" not in PAGE and "toast(said" not in PAGE
+    # Import and continue: on 2. Your categories, which shows it
+    assert "saidWithUndo(summarizeImport(await call('import_files', [paths])));" in PAGE
+    assert "ob.results = 'Kept your categories';" in PAGE  # Keep mine on a setup file
+
+
+def test_no_start_from_scratch_says_choose_like_the_other_rows():
+    assert '<button class="btn" data-ob="ai-no">Choose</button>' in PAGE
+    assert "'Use your setup file\\'s categories'" in PAGE and "'Your setup file\\'s'" in PAGE

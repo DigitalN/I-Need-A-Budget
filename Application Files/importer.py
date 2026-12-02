@@ -1633,8 +1633,9 @@ def learn_from_export(conn, parsed, make=True):
     the rows naming a category the budget doesn't have are skipped, so the categories you left out don't come back.
     Card payments and transfers between accounts never teach (the readers leave them out). `make` False: it only
     teaches whatever the budget has (service._bringing: after setting up). Each example once, by its own `source` ('ynab' or 'actual').
-    Returns {'examples': n (new ones), 'already_learnt': n, 'categories_created': [...], 'skipped': n}."""
-    created, examples, already, skipped = [], 0, 0, 0
+    Returns {'examples': n (new ones), 'already_learnt': n, 'categories_created': [...], 'skipped': n, 'payees': [the
+    ids of the payees new examples taught, each once]}."""
+    created, examples, already, skipped, payees = [], 0, 0, 0, []
     seen = {}  # (payee, category, amount, date) → how many of those this file has had so far
     source = "ynab" if parsed.format == "ynab" else "actual"
     make = make and not conn.execute(
@@ -1686,7 +1687,10 @@ def learn_from_export(conn, parsed, make=True):
         conn.execute("INSERT INTO examples (payee_id, category_id, amount, date, source) VALUES (?, ?, ?, ?, ?)",
                      (*key, source))
         examples += 1
-    return {"examples": examples, "already_learnt": already, "categories_created": created, "skipped": skipped}
+        if payee_id not in payees:
+            payees.append(payee_id)
+    return {"examples": examples, "already_learnt": already, "categories_created": created, "skipped": skipped,
+            "payees": payees}
 
 
 _PROVINCES = ("AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT")

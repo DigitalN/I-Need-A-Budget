@@ -114,8 +114,8 @@ def test_a_loose_plan_and_register_are_read_together_the_plan_first(app):
     assert names(app) == {"Groceries", "Income"}  # the plan's; the register's other categories only teach
     assert ("Sample Grocer", "Groceries", -8520, "ynab") in examples(app)
     assert call(app, "undo_step")["label"] == "Bring over from YNAB"
-    # Bringing it again asks "Use YNAB's categories?" (categories of yours now): it can still bring them.
-    assert call(app, "scan_downloads")["files"][0]["brings"] == "Brings your categories, amounts and payees over"
+    # YNAB's export again, once YNAB's categories came over, only teaches (#212's validation): no question
+    assert call(app, "scan_downloads")["files"][0]["brings"] == "Learns which payees go where"
     assert register_.exists() and plan.exists()  # never moved
 
 
@@ -334,3 +334,37 @@ def test_a_group_the_app_keeps_for_itself_is_never_made():
 def test_a_province_code_counts_only_after_upper_case_text():
     assert importer._actual_description("Trip to ON cottage") == ""
     assert importer._actual_description("SAMPLE CAFE OTTAWA ON Coffee Shops") == "SAMPLE CAFE OTTAWA ON"
+
+
+def test_keep_mine_says_so_and_counts_each_payee_once(app):
+    """#212's validation: "Kept your categories · learnt 2 payees from YNAB", payees each once (Sample Grocer taught
+    three examples), never "learnt 4 examples from <zip>"."""
+    categories(app, {"Everyday": ["Groceries"], "Bills": ["Household"]})
+    path = ynab_zip(app.test_downloads)
+    assert call(app, "import_files", paths=[str(path)])["ask_replace"] == {"source": "YNAB", "paths": [str(path)]}
+    learnt = call(app, "import_files", replace=False, paths=[str(path)])["learnt"]
+    assert (learnt["kept"], learnt["payees"], learnt["examples"], learnt["source"]) == (True, 2, 4, "YNAB")
+    again = call(app, "import_files", replace=False, paths=[str(path)])["learnt"]
+    assert again["payees"] == 0  # "Kept your categories", nothing more
+
+
+def test_the_same_apps_export_again_only_teaches_without_asking(app):
+    """#212's validation, finding 4: once YNAB's categories came over, YNAB's export again (its register, say) only
+    teaches payees, with no "Use YNAB's categories?"; another app's export still asks."""
+    plan = write(app.test_downloads, "YNAB Export - Sample Plan as of 2026-12-16 1015 - Plan.csv", PLAN)
+    assert call(app, "import_files", paths=[str(plan)])["learnt"]["brought"]  # no category of yours: brought over
+    out = call(app, "import_files", paths=[str(ynab_zip(app.test_downloads))])
+    assert "ask_replace" not in out
+    learnt = out["learnt"]
+    assert (learnt["brought"], learnt["kept"], learnt["categories_created"]) == (None, False, [])
+    assert learnt["payees"] == 2 and names(app) == {"Groceries", "Income"}  # Household and Movies aren't made
+    assert call(app, "undo_step")["label"] == "Learn from YNAB"
+    assert call(app, "import_files", paths=[str(actual_zip(app.test_downloads))])["ask_replace"]["source"] == \
+        "Actual Budget"
+
+
+def test_the_same_app_is_known_by_its_name_in_any_case():
+    import service
+    assert service._same_app(" ynab ", "YNAB") and service._same_app("Actual", "Actual Budget")
+    assert service._same_app("ACTUAL BUDGET", "Actual Budget") and not service._same_app("Spreadsheet", "YNAB")
+    assert not service._same_app(None, "YNAB") and not service._same_app("YNAB", "Actual Budget")

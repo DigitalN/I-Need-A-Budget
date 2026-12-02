@@ -661,3 +661,49 @@ def test_choose_files_without_the_apps_file_dialog_says_so(app):
 
 def test_the_instructions_say_where_the_folder_goes_on_windows_too():
     assert "to the Trash (the Recycle Bin on Windows)" in SHIPPED.read_text(encoding="utf-8")
+
+
+def _ynab_export(app):
+    from test_learn_exports import ynab_zip
+    return str(ynab_zip(app.test_downloads))
+
+
+def test_ynabs_export_after_ynabs_setup_file_only_teaches(ai):
+    """#212's validation: the setup file brought YNAB's categories (and its targets); YNAB's export then teaches its
+    payees with no question (instructions' step 7.3)."""
+    call(ai, "setup_with_ai")
+    write_setup(ai, good())
+    assert call(ai, "look_for_setup_file")["state"] == "taken"
+    out = call(ai, "import_files", paths=[_ynab_export(ai)])
+    assert "ask_replace" not in out and out["learnt"]["payees"] == 2 and not out["learnt"]["kept"]
+    assert [n for _, cats in tree(ai) for n in cats if n == "Household"] == []  # nothing made, nothing replaced
+
+
+def test_ynabs_export_after_a_spreadsheets_setup_file_asks(ai):
+    call(ai, "setup_with_ai")
+    write_setup(ai, good(**{"from": "Spreadsheet"}))
+    assert call(ai, "look_for_setup_file")["state"] == "taken"
+    assert call(ai, "import_files", paths=[_ynab_export(ai)])["ask_replace"]["source"] == "YNAB"
+
+
+def test_a_setup_file_after_ynabs_export_is_ignored_as_before(ai):
+    """The same-app rule is for exports only: a setup file is ignored once categories have come over, as it was."""
+    from test_learn_exports import PLAN
+    from helpers import write
+    plan = write(ai.test_downloads, "YNAB Export - Sample Plan as of 2026-12-16 1015 - Plan.csv", PLAN)
+    assert call(ai, "import_files", paths=[str(plan)])["learnt"]["brought"]
+    call(ai, "setup_with_ai")
+    write_setup(ai, good())
+    assert call(ai, "look_for_setup_file")["state"] == "waiting"  # ignored once categories came over, as before
+
+
+def test_step_4_knows_the_old_budgets_months(ai):
+    """Step 4's "YNAB's Assigned amounts go in from … on." works from these."""
+    state = call(ai, "onboarding_state")
+    assert (state["brought_from"], state["brought_months"]) == (None, [])
+    call(ai, "setup_with_ai")
+    write_setup(ai, good())
+    call(ai, "look_for_setup_file")
+    state = call(ai, "onboarding_state")
+    assert (state["brought_from"], state["brought_months"]) == ("YNAB", ["2026-11", "2026-12"])
+    assert state["current"] == state["months"][-1]

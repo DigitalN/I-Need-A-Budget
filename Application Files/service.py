@@ -466,7 +466,7 @@ class BudgetService:
         exports = [(path, parsed) for path, parsed in parsed_files if parsed.format in importer.LEARNT_FORMATS]
         if exports and replace is None:
             with self.db.read() as c:
-                asking = self._bringing(c) == "ask"
+                asking = self._bringing(c, _export_source(exports)) == "ask"
             if asking:  # nothing is imported until you say whether its categories replace yours
                 return {"results": [], "learnt": None, "errors": errors, "needs_setup": [], "skipped": [],
                         "rechecked": 0, "counts": self.counts(),
@@ -538,14 +538,21 @@ class BudgetService:
         return {"results": results, "learnt": learnt, "errors": errors, "needs_setup": needs_setup,
                 "skipped": skipped, "rechecked": rechecked, "counts": self.counts()}
 
-    def _bringing(self, c):
+    def _bringing(self, c, export=None):
         """What an old app's export (or a setup file) does with its categories now (issue #212's one rule): "yes",
         brings them, while setting up and the budget has no category of yours; "ask", while setting up with
         categories of yours (the starter set, ones you made, an earlier import's): "Use YNAB's categories?" replaces
-        them or keeps them; "no" after setting up, when it only teaches payees."""
+        them or keeps them; "no" after setting up, when it only teaches payees. `export`: the app an export is from
+        ("YNAB", "Actual Budget"): once categories have come over from that same app (meta `brought_over`'s `from`,
+        an export's or a setup file's), its export only teaches, with no question (#212's validation). A setup file
+        passes none: it always asks, as it may carry YNAB's targets."""
         onboarded = c.execute("SELECT value FROM meta WHERE key = 'onboarded'").fetchone()
         if onboarded and onboarded["value"] == "1":
             return "no"
+        if export:
+            kept = c.execute("SELECT value FROM meta WHERE key = ?", (BROUGHT_OVER,)).fetchone()
+            if kept and _same_app(json.loads(kept["value"]).get("from"), export):
+                return "no"
         return "ask" if _has_yours(c) else "yes"
 
     def _bring_exports(self, exports, replace=None):
@@ -556,13 +563,13 @@ class BudgetService:
         `learnt`, with `brought` (the toast's "Brought over …", or None) and `rechecked`. `replace` True: the
         budget's categories of yours go first (_remove_yours), all in the same step; False: it only teaches."""
         names = ", ".join(path.name for path, _ in exports)
+        source = _export_source(exports)
         with self.db.read() as c:
-            state = self._bringing(c)
+            state = self._bringing(c, source)
         replacing = state == "ask" and bool(replace)
         bringing = state == "yes" or replacing
         setup = next((parsed.setup for _, parsed in exports if parsed.setup), None) if bringing else None
         first = exports[0][1].format
-        source = _export_source(exports)
         label = f"Bring over from {source}" if setup or replacing else ("Learn from YNAB" if first == "ynab" else "Learn from Actual")
         learnt = None
         with self.db.write(label) as c:
@@ -595,11 +602,15 @@ class BudgetService:
         if setup:
             log.info("%s (%s)", learnt["brought"], names)
         learnt["rechecked"] = again
+        learnt["payees"] = len(learnt["payees"])  # "Learnt 12 payees from YNAB": each payee once, over every file
+        learnt["source"] = source
+        learnt["kept"] = state == "ask" and not replacing  # Keep mine: "Kept your categories · learnt …"
         return learnt
 
     def _export_brings(self, c, parsed):
         """What an old app's export brings, for onboarding's list: (words, whether it brings anything)."""
-        bringing, rows = self._bringing(c) != "no", bool(parsed.actual_rows)
+        source = parsed.setup.source if parsed.setup else ("YNAB" if parsed.format == "ynab" else "Actual Budget")
+        bringing, rows = self._bringing(c, source) != "no", bool(parsed.actual_rows)
         if bringing and parsed.setup:
             return ("Brings your categories, amounts and payees over" if rows
                     else "Brings your categories and amounts over"), True
@@ -1257,8 +1268,13 @@ class BudgetService:
         current = self.current_month()
         earliest = month_of(first) if first else current
         suggested = max(month_of(d) for d in per_account) if per_account else current
+        kept = self.db.get_meta(BROUGHT_OVER)
+        kept = json.loads(kept) if kept else {}
+        # Step 4's "YNAB's Assigned amounts go in from December 2026 on.": the old budget's months with figures, for
+        # the first one at or after the start you pick (_assign_brought_over's F).
         return {"accounts": accounts, "months": months_between(earliest, current), "suggested_start": suggested,
-                "today": self.today()}
+                "today": self.today(), "current": current, "brought_from": kept.get("from"),
+                "brought_months": kept.get("months", [])}
 
     @exposed
     def use_starter_categories(self):
@@ -2942,7 +2958,15 @@ def _add_learnt(learnt, more):
         return more
     return {"filename": f"{learnt['filename']}, {more['filename']}",
             "categories_created": learnt["categories_created"] + more["categories_created"],
+            "payees": learnt["payees"] + [p for p in more["payees"] if p not in learnt["payees"]],
             **{k: learnt[k] + more[k] for k in ("examples", "already_learnt", "skipped")}}
+
+
+def _same_app(came_from, export):
+    """Whether what came over (meta `brought_over`'s `from`) is from the app an export is ("YNAB", "Actual Budget"):
+    by name, trimmed, any case; Actual's also as "Actual"."""
+    came = str(came_from or "").strip().casefold()
+    return came in ({"actual budget", "actual"} if export == "Actual Budget" else {export.casefold()})
 
 
 def _count(n, one, many=None):

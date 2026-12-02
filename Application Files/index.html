@@ -2749,7 +2749,7 @@ async function setupFiles(files, before = null) {
     const outcome = await (f.needs === 'new_account' ? chooseAccounts(f.path) : f.needs === 'balance_sign' ? askBalanceSign(f) : setupFile(f.path));
     if (outcome) { window.appEvent('imported', before ? { ...outcome, before } : outcome); before = null; }
   }
-  if (before) importToast(before);
+  if (before && !before.quiet) importToast(before);  // quiet: setting up shows it as a notice already
   await refresh();
 }
 
@@ -3279,8 +3279,8 @@ async function settingsAction(btn) {
   else if (act === 'open') { await call('window_action', [btn.dataset.what]); return; }
   else if (act === 'learn-actual') {
     const r = await call('learn_actual_file');
-    if (r && r.learnt) toast(r.learnt.examples ? `Learnt ${r.learnt.examples} examples${r.rechecked ? `, and categorized ${r.rechecked} waiting transactions` : ''}`
-      : 'Nothing new: it had already learnt from this', r.learnt.examples ? { action: undoAction } : {});
+    if (r && r.learnt) toast(r.learnt.payees ? `Learnt ${plural(r.learnt.payees, 'payee')} from ${r.learnt.source}${r.rechecked ? `, and categorized ${r.rechecked} waiting transactions` : ''}`
+      : `Nothing new to learn from ${r.learnt.source}`, r.learnt.examples ? { action: undoAction } : {});
   }
   await renderSettings();
 }
@@ -3288,10 +3288,19 @@ async function settingsAction(btn) {
 // ── onboarding ──────────────────────────────────────────
 // Step -1 comes first while there's no budget folder yet (docs/adr/0008): start a new budget in a folder you choose,
 // or open the one you have from its folder (straight to the Dashboard).
-// `ob.ai`: "Coming from YNAB or Actual Budget?" ('ask') and Bring your budget over ('wait'), between Where your budget
-// lives and 1. Files, unnumbered (issue #212, docs/adr/0010). Asked once a new budget is started in its folder, and at
-// every launch until setup's finished, unless a setup file has gone in; a setup file already there is looked at first.
+// `ob.ai`: "Coming from another budgeting app?" ('ask'), YNAB or Actual Budget's export ('export') and the AI
+// assistant's screen ('wait'), between Where your budget lives and 1. Files, unnumbered (issue #212, docs/adr/0010).
+// Asked once a new budget is started in its folder, and at every launch until setup's finished, unless categories have
+// come over; a setup file already there is looked at first.
+// `ob.results`: what the last step did, a notice on the screen it lands on; a toast says it too only when it has Undo
+// (its request made an undo step: saidWithUndo).
 const ob = { step: 0, files: null, results: null, ai: null };
+// A step's result: the notice on the screen you land on (ob.results), and a toast with Undo when its request made an
+// undo step; never a toast without Undo saying the same (#212's validation).
+function saidWithUndo(text) {
+  ob.results = text;
+  if (lastStep !== null) toast(text, { long: true, action: undoAction });
+}
 // A bank file's tag on 1. Files: what the text above calls it (Quicken's QFX, Money's OFX, QuickBooks' QBO).
 const fileTag = f => f.format !== 'ofx' ? 'CSV' : ({ '.qfx': 'QFX', '.qbo': 'QBO' })[(f.filename.match(/\.\w+$/) || [''])[0].toLowerCase()] || 'OFX';
 // An old budgeting app's export on 1. Files (importer.LEARNT_FORMATS): learnt from, never imported.
@@ -3311,10 +3320,11 @@ async function lookAtLaunch() {
     ob.ai = 'wait'; ob.aiLook = look;
   } else if (!look.brought_over) ob.ai = 'ask';
 }
-// A setup file went in: its toast, then 1. Files (2. Your categories has its list).
+// A setup file went in: 1. Files says so, and its toast has Undo (2. Your categories has its list). Undone, the
+// question comes back at the next launch.
 function broughtOver(look) {
   ob.ai = null; ob.aiLook = null; ob.step = 0; ob.files = null;
-  toast(look.message, { long: true, action: undoAction });  // undone, the question comes back at the next launch
+  saidWithUndo(look.message);
 }
 // Bring your budget over looks for the setup file every few seconds while it shows. It redraws only when what it
 // found changed, so a selection in the prompt isn't lost.
@@ -3351,13 +3361,14 @@ function watchForSetupFile() {
 // yours already (issue #212). True: they replace yours; false: Keep mine; null: closed with ✕, nothing done.
 async function askReplace(source, setupFile) {
   const v = await dialog({ title: setupFile ? 'Use your setup file\'s categories?' : `Use ${source}'s categories?`,
-    body: `<p>Your budget has categories already. ${setupFile ? 'The setup file\'s' : esc(`${source}'s`)} replace them, with their amounts. Your bank files stay.</p>`,
-    actions: [{ label: 'Keep mine', value: 'keep' }, { label: setupFile ? 'Use the setup file\'s categories' : `Use ${source}'s categories`, value: 'use', primary: true }] });
+    body: `<p>Your budget has categories already. ${setupFile ? 'Your setup file\'s' : esc(`${source}'s`)} replace them, with their amounts. Your bank files stay.</p>`,
+    actions: [{ label: 'Keep mine', value: 'keep' }, { label: setupFile ? 'Use your setup file\'s categories' : `Use ${source}'s categories`, value: 'use', primary: true }] });
   return v === 'use' ? true : v === 'keep' ? false : null;
 }
 // Imports files, asking first when an export would replace categories of yours (service's `ask_replace`). The
 // import's answer, or null when the question was closed with ✕.
 async function importAsking(paths) {
+  lastStep = null;  // an import that makes no undo step has no `step`: its toast mustn't take an older one's
   const r = await call('import_files', { paths });
   if (!r.ask_replace) return r;
   const use = await askReplace(r.ask_replace.source);
@@ -3377,7 +3388,7 @@ async function setupFileAsks(look) {
     if (taken.state === 'taken') broughtOver(taken);
   } else {
     await call('skip_setup_with_ai');
-    ob.ai = null; ob.aiLook = null; ob.step = 0; ob.files = null;
+    ob.ai = null; ob.aiLook = null; ob.step = 0; ob.files = null; ob.results = 'Kept your categories';
   }
   return true;
 }
@@ -3415,11 +3426,12 @@ async function renderOnboarding() {
       <div class="card">
         <div class="settings-row"><div class="what"><b>YNAB or Actual Budget</b><span>Bring your categories, amounts and payees over from its export.</span></div>
           <button class="btn" data-ob="way-export">Choose</button></div>
-        <div class="settings-row"><div class="what"><b>Another app or a spreadsheet</b><span>An AI assistant, like Claude, brings your categories and amounts over.</span></div>
+        <div class="settings-row"><div class="what"><b>Another app or a spreadsheet</b><span>Bring your categories and amounts over with an AI assistant, like Claude.</span></div>
           <button class="btn" data-ob="ai-yes">Choose</button></div>
         <div class="settings-row"><div class="what"><b>No, start from scratch</b></div>
-          <button class="btn" data-ob="ai-no">Start</button></div>
-      </div>`;
+          <button class="btn" data-ob="ai-no">Choose</button></div>
+      </div>
+      ${ob.results ? `<div class="notice info" style="margin-top:12px">${esc(ob.results)}</div>` : ''}`;
   } else if (ob.ai === 'export') {
     if (!ob.files) ob.files = await call('scan_downloads');
     const old = ob.files.files.map((f, i) => ({ f, i })).filter(({ f }) => EXPORTS[f.format]);
@@ -3431,13 +3443,13 @@ async function renderOnboarding() {
           <span class="tag info">${EXPORTS[f.format]}</span></label>`).join('')
         : `<div class="empty"><b>No export in Downloads yet</b></div>`}</div>
       ${ob.results ? `<div class="notice info" style="margin-top:12px">${esc(ob.results)}</div>` : ''}
-      <div class="notice info" style="margin-top:12px"><div class="small">YNAB's export doesn't have your targets. To bring them over as Budgeted amounts, use an AI assistant instead.</div>
+      <div class="notice info" style="margin-top:12px"><div class="small">YNAB's export doesn't have your targets. To bring them over as Budgeted, use an AI assistant instead.</div>
         <button class="btn small" data-ob="ai-notice">Use an AI assistant</button></div>
       <div class="row" style="margin-top:16px"><button class="btn" data-ob="export-back">Back</button><button class="btn" data-ob="export-rescan">Look again</button><span class="spacer"></span>
         <button class="btn primary" data-ob="export-bring" ${chosen === null ? 'disabled' : ''}>Bring it over</button></div>`;
   } else if (ob.ai === 'wait') {
     const info = ob.aiInfo, look = ob.aiLook || {};
-    body = `<h3>Bring your budget over</h3>
+    body = `<h3>Bring your budget over with an AI assistant</h3>
       <div class="card ai-steps">
         <div class="settings-row"><div class="what"><b>1. Open an AI assistant that can work with files on this computer, like Claude.</b></div></div>
         <div class="settings-row"><div class="what"><b>2. Give your AI access to edit this folder:</b><span class="mono path">${esc(info.folder)}</span></div>
@@ -3481,7 +3493,7 @@ async function renderOnboarding() {
           <span class="tag">CSV</span></label>` : `<label><input type="checkbox" data-file="${i}" ${f.already_imported ? '' : 'checked'}>
           <div><b>${esc(f.account_name || f.filename)}</b> <span class="muted small">${esc(f.filename)}</span><div class="small muted">${plural(f.rows, 'transaction')}, ${dayYear(f.first_date)} – ${dayYear(f.last_date)}${f.already_imported ? ' · already imported' : ''}</div></div>
           <span class="tag">${fileTag(f)}</span></label>`).join('')
-        : `<div class="empty"><b>No bank files in ${esc(ob.files.folder)}</b>Download some, then look again.</div>`}</div>
+        : `<div class="empty"><b>No bank files in Downloads yet</b>Download some, then look again.</div>`}</div>
       ${ob.results ? `<div class="notice info" style="margin-top:12px">${esc(ob.results)}</div>` : ''}
       <div class="row" style="margin-top:16px"><button class="btn" data-ob="files-back">Back</button><button class="btn" data-ob="rescan">Look again</button><button class="btn" data-ob="choose">Choose files…</button><span class="spacer"></span>
         <button class="btn primary" data-ob="import">${bank.some(({ f }) => !f.already_imported && !f.refused && !f.needs_setup) ? 'Import and continue' : 'Continue'}</button></div>`;
@@ -3491,6 +3503,7 @@ async function renderOnboarding() {
     // "Add at least one category" shows until there's one: both follow the list as it changes.
     body = `<h3>2. Your categories</h3>
       <p class="muted">These are your categories. Rename, add or remove anything; you can change them any time.</p>
+      ${ob.results ? `<div class="notice info" style="margin-bottom:12px">${esc(ob.results)}</div>` : ''}
       <div class="notice info" id="ob-starter" style="margin-bottom:12px">No categories yet. <span class="spacer"></span><button class="btn small" data-ob="starter">Use a starter set</button></div>
       <div class="card" id="ob-cats">${categoryEditorHtml(state.categories)}</div>
       <p class="small neg" id="ob-need" style="margin:8px 0 0">${esc(NEED_A_CATEGORY)}</p>
@@ -3517,7 +3530,9 @@ async function renderOnboarding() {
       <p class="muted">Pick the first month to budget. Everything before it stays as history: it's what the app learns from and how it knows what each category usually costs. Starting a few months back means you can catch up those months in one click instead of starting from scratch.</p>
       <div class="card"><div class="settings-row"><div class="what"><b>Start in</b><span>Suggested: ${monthLong(os.suggested_start)}, the first month every account has complete data for.</span></div>
         <select id="ob-start">${os.months.map(m => `<option value="${m}" ${m === ob.start ? 'selected' : ''}>${monthLong(m)}</option>`).join('')}</select></div></div>
+      <p class="small muted" id="ob-assigned">${esc(assignedFrom(os, ob.start))}</p>
       <div class="row" style="margin-top:16px"><button class="btn" data-ob="back">Back</button><span class="spacer"></span><button class="btn primary" data-ob="finish">Start budgeting</button></div>`;
+    ob.os = os;
   }
   root.innerHTML = `<div class="inner">${head}${body}</div>`;
   if (ob.step === 0 && !ob.ai)  // the main button says what it'll do: Import and continue only with a file ticked
@@ -3527,6 +3542,11 @@ async function renderOnboarding() {
   if (ob.ai === 'export')  // Bring it over waits until an export is picked
     $$('[data-old]', root).forEach(r => r.addEventListener('change', () => { $('[data-ob="export-bring"]', root).disabled = false; }));
   if (ob.ai === 'wait') watchForSetupFile();
+  if (ob.step === 3 && !ob.ai) {  // the start you pick moves the month the old budget's Assigned amounts go in from
+    const line = $('#ob-assigned', root), follow = () => { ob.start = $('#ob-start', root).value; line.textContent = assignedFrom(ob.os, ob.start); line.hidden = !line.textContent; };
+    follow();
+    $('#ob-start', root).addEventListener('change', follow);
+  }
   if (ob.step === 1 && !ob.ai) {
     const follow = () => {
       if (hasOwnCategory()) ob.needCategory = false;
@@ -3552,7 +3572,7 @@ async function onboardingAction(btn) {
     const look = await call('look_in_budget_folder', [path]);
     if (look.budget) return openBudget(path);
     return toast(look.moved ? movedAwayText(look.moved) : 'There\'s no budget in this folder.', { error: true });
-  } else if (a === 'ai-no') { ob.ai = null; }
+  } else if (a === 'ai-no') { ob.ai = null; ob.results = null; }
   else if (a === 'way-export') { ob.ai = 'export'; ob.files = null; ob.results = null; }
   else if (a === 'export-back') { ob.ai = 'ask'; ob.results = null; }
   else if (a === 'export-rescan') { ob.files = null; }
@@ -3562,36 +3582,37 @@ async function onboardingAction(btn) {
     btn.disabled = true; btn.textContent = 'Bringing it over…';
     const r = await importAsking(ob.files.files[Number(picked.dataset.old)].paths);
     if (!r) { btn.disabled = false; btn.textContent = 'Bring it over'; return; }  // ✕: as you left it
-    const said = summarizeImport(r);
-    toast(said, r.learnt && r.learnt.brought ? { long: true, action: undoAction } : {});
-    ob.ai = null; ob.step = 0; ob.files = null; ob.results = said;
+    ob.ai = null; ob.step = 0; ob.files = null;
+    saidWithUndo(summarizeImport(r));
   } else if (a === 'ai-choose') {  // the setup file you closed the question on: asked again
     if (!await setupFileAsks(ob.aiLook)) return renderOnboarding();
   } else if (a === 'ai-yes' || a === 'ai-notice') {
     ob.aiInfo = await call('setup_with_ai');
-    ob.ai = 'wait'; ob.aiLook = null;
+    ob.ai = 'wait'; ob.aiLook = null; ob.results = null;
   } else if (a === 'ai-open') { return void await call('open_setup_folder'); }
   else if (a === 'ai-copy' || a === 'ai-copy-problems') {
     const copied = await copyText(a === 'ai-copy' ? ob.aiInfo.prompt : ob.aiLook.copy);
     return void toast(copied ? 'Copied' : 'Couldn\'t copy it: select the text and copy it yourself.', { error: !copied });
   } else if (a === 'ai-skip' || a === 'ai-back') {
     await call('skip_setup_with_ai');  // the folder to the Trash either way
-    ob.ai = a === 'ai-back' ? 'ask' : null; ob.aiLook = null; ob.step = 0;
+    ob.ai = a === 'ai-back' ? 'ask' : null; ob.aiLook = null; ob.step = 0; ob.results = null;
   } else if (a === 'files-back') {
     // Once something has come over, going back means starting over: asked first (service.start_over).
     if (ob.files && ob.files.brought_over) {
-      const v = await dialog({ title: 'Start over?', body: `<p>What came over from ${esc(ob.files.brought_from || 'your old budget')} is removed: its categories, amounts and the payees it taught. Your bank files stay.</p>`,
-        actions: [{ label: 'Keep it', value: 'keep' }, { label: 'Start over', value: 'over', primary: true }] });
+      const from = ob.files.brought_from || 'your old budget';
+      const v = await dialog({ title: 'Start over?', body: `<p>What came over from ${esc(from)} is removed: its categories, amounts and the payees it taught. Your bank files stay.</p>`,
+        actions: [{ label: 'Keep it', value: 'keep' }, { label: 'Start over', value: 'over', danger: true }] });
       if (v !== 'over') return;
       await call('start_over');
-      ob.files = null;
-    }
-    ob.ai = 'ask'; ob.results = null;
+      ob.files = null; ob.ai = 'ask';
+      saidWithUndo(`Removed what came over from ${from}.`);  // the question screen says it too
+    } else { ob.ai = 'ask'; ob.results = null; }
   }
   else if (a === 'step') {  // a step already reached, from the steps bar: as that step's Back would leave it
-    ob.step = Math.min(ob.step, Number(btn.dataset.step)); ob.needCategory = false;
+    ob.step = Math.min(ob.step, Number(btn.dataset.step)); ob.needCategory = false; ob.results = null;
   } else if (a === 'rescan') { ob.files = null; ob.results = null; }
   else if (a === 'choose') {
+    lastStep = null;
     let r = await call('choose_and_import');
     if (r && r.ask_replace) {  // a chosen export that would replace categories of yours: asked, as Bring it over
       const use = await askReplace(r.ask_replace.source);
@@ -3599,26 +3620,28 @@ async function onboardingAction(btn) {
     }
     if (r) {
       const parts = [summarizeImport(r)];
+      const undoable = lastStep;  // a chosen export's step, for the toast's Undo; setting up a CSV makes none
       for (const f of r.needs_setup || []) { const o = await setupFile(f.path); if (o) parts.push(summarizeImport(o)); }
-      ob.results = parts.join(' · '); ob.files = null;
+      ob.files = null; lastStep = undoable;
+      saidWithUndo(parts.join(' · '));
     }
   } else if (a === 'setup') {
     const o = await setupFile(ob.files.files[Number(btn.dataset.file)].path);
     if (o) { ob.results = summarizeImport(o); ob.files = null; }
   } else if (a === 'import') {
     const paths = $$('[data-file]').filter(el => el.checked).flatMap(el => ob.files.files[Number(el.dataset.file)].paths);
-    if (paths.length) {
+    ob.results = null;
+    if (paths.length) {  // what it imported is a notice on 2. Your categories (an import has no Undo)
       btn.disabled = true; btn.textContent = 'Importing…';
-      const r = await call('import_files', [paths]);
-      ob.results = summarizeImport(r);
-      toast(ob.results, r.learnt && r.learnt.brought ? { long: true, action: undoAction } : {});
+      lastStep = null;
+      saidWithUndo(summarizeImport(await call('import_files', [paths])));
     }
     ob.step = 1; ob.files = null;
   } else if (a === 'starter') { await call('use_starter_categories'); }
-  else if (a === 'back') { ob.step = Math.max(0, ob.step - 1); ob.needCategory = false; }
+  else if (a === 'back') { ob.step = Math.max(0, ob.step - 1); ob.needCategory = false; ob.results = null; }
   else if (a === 'next') {
     ob.needCategory = ob.step === 1 && !hasOwnCategory();
-    if (!ob.needCategory) ob.step += 1;
+    if (!ob.needCategory) { ob.step += 1; ob.results = null; }
   }
   else if (a === 'save-balances') {
     for (const el of $$('[data-ob-balance]')) {
@@ -3669,6 +3692,22 @@ function importMessage(payload) {
   return { text: (added ? `Imported ${plural(added, 'new transaction')} from ${files}${review ? ` · ${review} in the Inbox` : ''}`
     : results.length ? `Nothing new in ${files}` : summarizeImport(payload)) + (results.length ? notes : ''), inbox: !!(review || refused.length) };
 }
+// What an old app's export did: "Brought over … · learnt 12 payees", "Kept your categories · learnt 12 payees from
+// YNAB" (Keep mine), "Learnt 12 payees from YNAB", or "Nothing new to learn from YNAB". Payees, each once.
+function learntText(l) {
+  const payees = l.payees ? plural(l.payees, 'payee') : '';
+  if (l.brought) return `${l.brought}${payees ? ` · learnt ${payees}` : ''}`;
+  if (l.kept) return `Kept your categories${payees ? ` · learnt ${payees} from ${l.source}` : ''}`;
+  return `${payees ? `Learnt ${payees} from ${l.source}` : `Nothing new to learn from ${l.source}`}${l.skipped
+    ? ` · ${plural(l.skipped, 'row')} for categories you don't have` : ''}`;
+}
+// Step 4: "YNAB's Assigned amounts go in from December 2026 on.", the first of the old budget's months at or after the
+// start (service._assign_brought_over's F); "" when nothing came over with months, or none is at or after it.
+function assignedFrom(os, start) {
+  const first = (os.brought_months || []).find(m => m >= start);
+  if (!os.brought_from || !first) return '';
+  return `${os.brought_from}'s Assigned amounts go in from ${first === os.current ? 'this month' : monthLong(first)} on.`;
+}
 function summarizeImport(r) {
   const parts = [];
   const results = r.results || [];
@@ -3678,9 +3717,7 @@ function summarizeImport(r) {
     if (!results.slice(i + 1).some(y => y.filename === x.filename))
       for (const s of (r.skipped || []).filter(s => s.filename === x.filename)) parts.push(skippedNote(s));
   });
-  if (r.learnt) parts.push(`${r.learnt.brought ? `${r.learnt.brought}${r.learnt.examples ? ` · learnt ${plural(r.learnt.examples, 'example')}` : ''}`
-    : `learnt ${plural(r.learnt.examples, 'example')} from ${r.learnt.filename}`}${r.learnt.skipped
-    ? ` · ${plural(r.learnt.skipped, 'row')} for categories you don't have` : ''}`);
+  if (r.learnt) parts.push(learntText(r.learnt));
   for (const e of r.errors || []) parts.push(`${e.filename}: ${e.error}`);
   return parts.join(' · ') || 'Nothing new';
 }
@@ -4133,25 +4170,32 @@ window.appEvent = (name, payload) => {
     if (payload.counts) setCounts(payload.counts);
     const waiting = payload.needs_setup || [];
     const message = importMessage(payload);
-    if ('step' in payload) lastStep = payload.step;  // a dropped bring-over's, for its toast's Undo
+    lastStep = 'step' in payload ? payload.step : null;  // a dropped bring-over's, for its toast's Undo; else none
     if (payload.ask_replace) {  // a dropped export that would replace categories of yours: asked, then imported
-      askReplace(payload.ask_replace.source).then(use => use === null ? null
-        : call('import_files', { paths: payload.ask_replace.paths, replace: use }).then(r => window.appEvent('imported', r)));
+      askReplace(payload.ask_replace.source).then(use => {
+        if (use === null) return null;
+        lastStep = null;
+        return call('import_files', { paths: payload.ask_replace.paths, replace: use }).then(r => window.appEvent('imported', { ...r, step: lastStep }));
+      });
       return;
     }
     if (!$('#onboard').hidden && payload.learnt && ['ask', 'export', 'wait'].includes(ob.ai) && !payload.auto) {
       // An export dropped on the question, the export screen or the AI screen is Bring it over: on to 1. Files (on
       // the AI screen, the export was chosen instead: its folder to the Trash)
       if (ob.ai === 'wait') call('skip_setup_with_ai');
-      ob.ai = null; ob.aiLook = null; ob.step = 0; ob.files = null; ob.results = summarizeImport(payload);
-      toast(ob.results, payload.learnt.brought ? { long: true, action: undoAction } : {});
+      ob.ai = null; ob.aiLook = null; ob.step = 0; ob.files = null;
+      saidWithUndo(summarizeImport(payload));
       if (!busyNow()) renderOnboarding();
       return;
     }
-    if (!$('#onboard').hidden && !ob.ai && !payload.auto) {  // dropped while setting up
+    if (!$('#onboard').hidden && !ob.ai && !payload.auto) {  // dropped while setting up: a notice, no toast without Undo
       ob.files = null;
-      ob.results = summarizeImport(payload);
+      const said = summarizeImport(payload);
+      if (!payload.before) saidWithUndo(said);
+      else ob.results = `${ob.results ? `${ob.results} · ` : ''}${said}`;  // a dropped CSV set up after the others
       if (!busyNow()) renderOnboarding();
+      if (waiting.length) setupFiles(waiting, { text: said, quiet: true });
+      return;
     }
     if (waiting.length && !payload.auto) {  // you dropped them: ask now, and say the rest after (it redraws then)
       setupFiles(waiting, message);
