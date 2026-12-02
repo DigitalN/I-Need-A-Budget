@@ -362,7 +362,10 @@ class BudgetApp:
         if not paths:
             return
         outcome = self._service.dispatch("import_files", [paths])
-        self._send("imported", outcome.get("result") or {"error": outcome.get("error")})
+        result = outcome.get("result") or {"error": outcome.get("error")}
+        if outcome.get("ok") and "step" in outcome:  # the step it made, for its toast's Undo (a bring-over's)
+            result = {**result, "step": outcome["step"]}
+        self._send("imported", result)
 
     # ── window (main thread) ──
 

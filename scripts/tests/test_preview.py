@@ -62,3 +62,19 @@ def test_the_preview_refuses_the_real_downloads_folder(home, tmp_path):
         (data / "settings.json").write_text(json.dumps({"downloads_dir": chosen}))
         with pytest.raises(SystemExit, match="Downloads"):
             preview.prepare(data)
+
+
+def test_the_previews_chooser_reads_what_was_chosen_and_a_cancel(monkeypatch, tmp_path):
+    """#212's validation: Choose files… did nothing in the preview. On a Mac it opens the system's chooser through
+    osascript; here its answer is made up."""
+    import subprocess
+    preview = _preview()
+    answers = iter([subprocess.CompletedProcess([], 0, f"{tmp_path}/a.csv\n{tmp_path}/b.zip\n", ""),
+                    subprocess.CompletedProcess([], 1, "", "User canceled."),
+                    subprocess.CompletedProcess([], 0, f"{tmp_path}/Budget/\n", "")])
+    scripts = []
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: scripts.append(args[-1]) or next(answers))
+    assert preview.mac_choose("files", tmp_path) == [f"{tmp_path}/a.csv", f"{tmp_path}/b.zip"]
+    assert "with multiple selections allowed" in scripts[0] and f'POSIX file "{tmp_path}"' in scripts[0]
+    assert preview.mac_choose("files", tmp_path / "gone") == []  # cancelled; the nearest folder that's there
+    assert preview.mac_choose("folder", tmp_path) == f"{tmp_path}/Budget"

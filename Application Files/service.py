@@ -804,7 +804,9 @@ class BudgetService:
         """The files chosen in the system's file dialog (main.py's choose_files hook; none in the preview), never
         while sharing the budget: only from CHOOSING_REQUESTS, which take their turn once it's closed."""
         chooser = self.hooks.get("choose_files")
-        return list(chooser() or []) if chooser else []
+        if chooser is None:
+            raise UserError("That only works in the app, not in the preview.")
+        return list(chooser() or [])
 
     # ── CSVs that need setting up ──
 
@@ -1451,7 +1453,9 @@ class BudgetService:
         if self.db.get_meta("onboarded") == "1":
             raise UserError("Your budget is set up already.")
         kept = self.db.get_meta(BROUGHT_OVER)
-        source = (json.loads(kept).get("from") if kept else None) or "your old budget"
+        if kept is None:  # the page asks only once something has come over: never your own categories alone
+            raise UserError("Nothing has come over from an old budget to start over from.")
+        source = json.loads(kept).get("from") or "your old budget"
         with self.db.write("Start over") as c:
             self._remove_yours(c)
             self._inbox(c).recheck()
@@ -1523,8 +1527,8 @@ class BudgetService:
             "SELECT name FROM category_groups WHERE role != 'normal'")}
         for g in setup.groups:
             if g.name.casefold() in groups:
-                problems.append(f'Group {g.name}: this budget has a group of the app\'s own called '
-                                f'"{groups[g.name.casefold()]}". Call the group something else.')
+                problems.append(f'Category group {g.name}: this budget has a category group of the app\'s own called '
+                                f'"{groups[g.name.casefold()]}". Call the category group something else.')
         interest = c.execute("SELECT value FROM meta WHERE key = 'interest_category_id'").fetchone()
         interest = interest["value"] if interest else None
         for r in c.execute("SELECT c.id, c.name, c.debt_account_id, g.role FROM categories c "

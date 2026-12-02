@@ -85,7 +85,7 @@ class Setup:
         return [c for g in self.groups for c in g.categories]
 
 
-NEWER = "This setup file was made for a newer version of I Need A Budget."
+NEWER = '"version" must be 1.'  # a newer version's file: said to the assistant, whose list it is to fix
 
 
 class NotWritten(Exception):
@@ -105,7 +105,7 @@ def read(text):
         data = json.loads(text.lstrip("\ufeff"), parse_constant=_no_constant)
     except (ValueError, RecursionError) as e:
         where = f" (line {e.lineno}, column {e.colno})" if isinstance(e, json.JSONDecodeError) else ""
-        raise NotWritten(f"The file isn't JSON{where}: {getattr(e, 'msg', e)}. Write the whole file again.") from None
+        raise NotWritten(f"The file isn't whole JSON yet{where}. Write the whole file again.") from None
     if not isinstance(data, dict):
         return None, ["The file must be one JSON object, starting with {\"format\": \"I Need A Budget setup\"."]
     problems = []
@@ -164,24 +164,24 @@ def _groups(value, months, problems):
         return []
     groups, group_names, category_names = [], {}, {}
     for gi, g in enumerate(value, start=1):
-        where = f"Group {gi}"
+        where = f"Category group {gi}"
         if not isinstance(g, dict):
             problems.append(f"{where} must be an object with a name and its categories.")
             continue
         name = _name(g.get("name"), where, problems)
         if name:
-            where = f"Group {name}"
+            where = f"Category group {name}"
             why = RESERVED_GROUPS.get(name.casefold())
             if why:
-                problems.append(f'Leave out the group "{name}": {why}.')
+                problems.append(f'Leave out the category group "{name}": {why}.')
             elif name.casefold() in group_names:
-                problems.append(f'Two groups are called "{name}": give each group its own name, '
+                problems.append(f'Two category groups are called "{name}": give each category group its own name, '
                                 f'whatever the capitalization.')
             group_names[name.casefold()] = True
-        problems += _unknown(g, GROUP_FIELDS, f"{where}: ", "a group has only " + _listed(GROUP_FIELDS))
+        problems += _unknown(g, GROUP_FIELDS, f"{where}: ", "a category group has only " + _listed(GROUP_FIELDS))
         cats = g.get("categories")
         if not isinstance(cats, list) or not cats:
-            problems.append(f"{where} has no categories: every group needs at least one.")
+            problems.append(f"{where} has no categories: every category group needs at least one.")
             cats = []
         out = []
         for ci, cat in enumerate(cats, start=1):

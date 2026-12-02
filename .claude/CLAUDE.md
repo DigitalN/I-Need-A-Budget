@@ -340,8 +340,12 @@ All in `Application Files/`:
   something has come over it asks "Start over?" first (`service.start_over`, one big step: every category in your groups goes, with
   its amounts, the kept months and what YNAB's and Actual's exports taught; the app's own categories stay, Interest
   & Fees back where the app keeps it; what the app had filed in a removed category waits in the inbox again). A
-  loose YNAB Plan.csv and Register.csv are one row (`_one_row_per_export`); a file dropped while setting up
-  redraws the step. The steps bar's dots go back to a step already reached, never ahead: each step's Continue
+  loose YNAB Plan.csv and Register.csv are one row (`_one_row_per_export`); a file dropped on 1. Files redraws
+  it, and an export dropped on the question, the export screen or the AI screen is Bring it over (on to 1. Files,
+  the AI folder to the Trash). `start_over` refuses when nothing has come over, and any undo while setting up draws
+  the step again from what's true (`redrawAfterUndo`: undoing Start over lands on 1. Files). In the preview, Choose
+  files… and the folder Choose… buttons open a Mac's own chooser through osascript (`mac_choose`), and elsewhere say
+  they only work in the app. The steps bar's dots go back to a step already reached, never ahead: each step's Continue
   does work. The preview takes drops too: its script uploads them and it imports them as main.py's `_on_drop`).
 
 ## Key rules

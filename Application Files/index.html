@@ -656,8 +656,13 @@ let openPanel = null;
 // category picker offers the categories there are now.
 async function redrawAfterUndo() {
   if (!$('#onboard').hidden) {
+    // Setting up: what the step shows comes from what's true now (#212's validation: after an undo took back what
+    // came over, 1. Files' Back still asked "Start over?"). Undoing Start over lands on 1. Files: it's back.
+    ob.files = await call('scan_downloads'); ob.results = null;
+    if (ob.ai === 'ask' && ob.files.brought_over) { ob.ai = null; ob.step = 0; }
     const list = $('#ob-cats');
-    if (list && list.redraw) await list.redraw();
+    if (ob.step === 1 && !ob.ai && list && list.redraw) await list.redraw();  // keeps where you were in the list
+    else await renderOnboarding();
     return;
   }
   await loadCategories();
@@ -3287,6 +3292,8 @@ async function settingsAction(btn) {
 // lives and 1. Files, unnumbered (issue #212, docs/adr/0010). Asked once a new budget is started in its folder, and at
 // every launch until setup's finished, unless a setup file has gone in; a setup file already there is looked at first.
 const ob = { step: 0, files: null, results: null, ai: null };
+// A bank file's tag on 1. Files: what the text above calls it (Quicken's QFX, Money's OFX, QuickBooks' QBO).
+const fileTag = f => f.format !== 'ofx' ? 'CSV' : ({ '.qfx': 'QFX', '.qbo': 'QBO' })[(f.filename.match(/\.\w+$/) || [''])[0].toLowerCase()] || 'OFX';
 // An old budgeting app's export on 1. Files (importer.LEARNT_FORMATS): learnt from, never imported.
 const EXPORTS = { actual: 'Actual Budget', ynab: 'YNAB' };
 async function showOnboarding() {
@@ -3422,11 +3429,11 @@ async function renderOnboarding() {
       <div class="card filelist ob-old">${old.length ? old.map(({ f, i }) => `<label><input type="radio" name="ob-old" data-old="${i}" ${chosen === i ? 'checked' : ''}>
           <div><b>${esc(f.account_name)}</b> <span class="muted small">${esc(f.filename)}</span><div class="small muted">${esc(f.brings)}</div></div>
           <span class="tag info">${EXPORTS[f.format]}</span></label>`).join('')
-        : `<div class="empty"><b>No export in Downloads yet</b><button class="btn" data-ob="export-rescan">Look again</button></div>`}</div>
+        : `<div class="empty"><b>No export in Downloads yet</b></div>`}</div>
       ${ob.results ? `<div class="notice info" style="margin-top:12px">${esc(ob.results)}</div>` : ''}
       <div class="notice info" style="margin-top:12px"><div class="small">YNAB's export doesn't have your targets. To bring them over as Budgeted amounts, use an AI assistant instead.</div>
         <button class="btn small" data-ob="ai-notice">Use an AI assistant</button></div>
-      <div class="row" style="margin-top:16px"><button class="btn" data-ob="export-back">Back</button><span class="spacer"></span>
+      <div class="row" style="margin-top:16px"><button class="btn" data-ob="export-back">Back</button><button class="btn" data-ob="export-rescan">Look again</button><span class="spacer"></span>
         <button class="btn primary" data-ob="export-bring" ${chosen === null ? 'disabled' : ''}>Bring it over</button></div>`;
   } else if (ob.ai === 'wait') {
     const info = ob.aiInfo, look = ob.aiLook || {};
@@ -3440,13 +3447,14 @@ async function renderOnboarding() {
       </div>
       <p class="small muted">What you share with your AI assistant goes to the company that makes it. It only needs your categories and amounts: never share account numbers or passwords.</p>
       ${look.state === 'replace' ? `<div class="notice info ai-ready"><div>Your setup file is ready. Its categories would replace yours.</div>
-        <button class="btn" data-ob="ai-choose">Choose…</button></div>` : ''}
+        <span class="spacer"></span><button class="btn small" data-ob="ai-choose">Choose…</button></div>` : ''}
       ${look.state === 'problems' ? `<div class="notice bad ai-problems"><div><b>The setup file can't be used yet:</b>
         <ul>${look.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>
         <span class="small">Paste this into your assistant's chat: it writes the file again, and the app looks again on its own.</span></div>
-        <button class="btn" data-ob="ai-copy-problems">Copy for your assistant</button></div>` : ''}
-      <div class="row" style="margin-top:16px"><span class="muted">Waiting for your assistant…</span><span class="spacer"></span>
-        <button class="btn" data-ob="ai-back">Back</button><button class="btn" data-ob="ai-skip">Skip</button></div>`;
+        <span class="spacer"></span><button class="btn small" data-ob="ai-copy-problems">Copy for your assistant</button></div>` : ''}
+      <div class="row" style="margin-top:16px"><button class="btn" data-ob="ai-back">Back</button>
+        ${look.state === 'replace' ? '' : '<span class="muted">Waiting for your assistant…</span>'}<span class="spacer"></span>
+        <button class="btn" data-ob="ai-skip">Skip</button></div>`;
   } else if (ob.step === -1) {
     const places = ob.places || (ob.places = await call('budget_folder_places'));
     body = `<h3>Where your budget lives</h3>
@@ -3472,11 +3480,11 @@ async function renderOnboarding() {
           <div><b>${esc(f.filename)}</b><div class="small muted">${plural(f.rows, 'transaction')}${f.first_date ? `, ${dayYear(f.first_date)} – ${dayYear(f.last_date)}` : ''} · ${f.needs_setup === 'layout' ? 'show the app its columns once' : 'which account is it for?'}</div></div>
           <span class="tag">CSV</span></label>` : `<label><input type="checkbox" data-file="${i}" ${f.already_imported ? '' : 'checked'}>
           <div><b>${esc(f.account_name || f.filename)}</b> <span class="muted small">${esc(f.filename)}</span><div class="small muted">${plural(f.rows, 'transaction')}, ${dayYear(f.first_date)} – ${dayYear(f.last_date)}${f.already_imported ? ' · already imported' : ''}</div></div>
-          <span class="tag">${f.format === 'ofx' ? 'OFX' : 'CSV'}</span></label>`).join('')
+          <span class="tag">${fileTag(f)}</span></label>`).join('')
         : `<div class="empty"><b>No bank files in ${esc(ob.files.folder)}</b>Download some, then look again.</div>`}</div>
       ${ob.results ? `<div class="notice info" style="margin-top:12px">${esc(ob.results)}</div>` : ''}
       <div class="row" style="margin-top:16px"><button class="btn" data-ob="files-back">Back</button><button class="btn" data-ob="rescan">Look again</button><button class="btn" data-ob="choose">Choose files…</button><span class="spacer"></span>
-        <button class="btn primary" data-ob="import">${bank.some(({ f }) => !f.already_imported && !f.refused) ? 'Import and continue' : 'Continue'}</button></div>`;
+        <button class="btn primary" data-ob="import">${bank.some(({ f }) => !f.already_imported && !f.refused && !f.needs_setup) ? 'Import and continue' : 'Continue'}</button></div>`;
   } else if (ob.step === 1) {
     await loadCategories();
     // The starter set is offered while no group is yours (use_starter_categories), and Continue's
@@ -3512,6 +3520,10 @@ async function renderOnboarding() {
       <div class="row" style="margin-top:16px"><button class="btn" data-ob="back">Back</button><span class="spacer"></span><button class="btn primary" data-ob="finish">Start budgeting</button></div>`;
   }
   root.innerHTML = `<div class="inner">${head}${body}</div>`;
+  if (ob.step === 0 && !ob.ai)  // the main button says what it'll do: Import and continue only with a file ticked
+    $$('input[data-file]', root).forEach(box => box.addEventListener('change', () => {
+      $('[data-ob="import"]', root).textContent = $$('input[data-file]', root).some(b => b.checked) ? 'Import and continue' : 'Continue';
+    }));
   if (ob.ai === 'export')  // Bring it over waits until an export is picked
     $$('[data-old]', root).forEach(r => r.addEventListener('change', () => { $('[data-ob="export-bring"]', root).disabled = false; }));
   if (ob.ai === 'wait') watchForSetupFile();
@@ -3549,7 +3561,7 @@ async function onboardingAction(btn) {
     if (!picked) return;
     btn.disabled = true; btn.textContent = 'Bringing it over…';
     const r = await importAsking(ob.files.files[Number(picked.dataset.old)].paths);
-    if (!r) return renderOnboarding();
+    if (!r) { btn.disabled = false; btn.textContent = 'Bring it over'; return; }  // ✕: as you left it
     const said = summarizeImport(r);
     toast(said, r.learnt && r.learnt.brought ? { long: true, action: undoAction } : {});
     ob.ai = null; ob.step = 0; ob.files = null; ob.results = said;
@@ -3580,7 +3592,11 @@ async function onboardingAction(btn) {
     ob.step = Math.min(ob.step, Number(btn.dataset.step)); ob.needCategory = false;
   } else if (a === 'rescan') { ob.files = null; ob.results = null; }
   else if (a === 'choose') {
-    const r = await call('choose_and_import');
+    let r = await call('choose_and_import');
+    if (r && r.ask_replace) {  // a chosen export that would replace categories of yours: asked, as Bring it over
+      const use = await askReplace(r.ask_replace.source);
+      r = use === null ? null : await call('import_files', { paths: r.ask_replace.paths, replace: use });
+    }
     if (r) {
       const parts = [summarizeImport(r)];
       for (const f of r.needs_setup || []) { const o = await setupFile(f.path); if (o) parts.push(summarizeImport(o)); }
@@ -4117,12 +4133,22 @@ window.appEvent = (name, payload) => {
     if (payload.counts) setCounts(payload.counts);
     const waiting = payload.needs_setup || [];
     const message = importMessage(payload);
+    if ('step' in payload) lastStep = payload.step;  // a dropped bring-over's, for its toast's Undo
     if (payload.ask_replace) {  // a dropped export that would replace categories of yours: asked, then imported
       askReplace(payload.ask_replace.source).then(use => use === null ? null
         : call('import_files', { paths: payload.ask_replace.paths, replace: use }).then(r => window.appEvent('imported', r)));
       return;
     }
-    if (!$('#onboard').hidden && (!ob.ai || ob.ai === 'export') && !payload.auto) {  // dropped while setting up
+    if (!$('#onboard').hidden && payload.learnt && ['ask', 'export', 'wait'].includes(ob.ai) && !payload.auto) {
+      // An export dropped on the question, the export screen or the AI screen is Bring it over: on to 1. Files (on
+      // the AI screen, the export was chosen instead: its folder to the Trash)
+      if (ob.ai === 'wait') call('skip_setup_with_ai');
+      ob.ai = null; ob.aiLook = null; ob.step = 0; ob.files = null; ob.results = summarizeImport(payload);
+      toast(ob.results, payload.learnt.brought ? { long: true, action: undoAction } : {});
+      if (!busyNow()) renderOnboarding();
+      return;
+    }
+    if (!$('#onboard').hidden && !ob.ai && !payload.auto) {  // dropped while setting up
       ob.files = null;
       ob.results = summarizeImport(payload);
       if (!busyNow()) renderOnboarding();

@@ -128,20 +128,20 @@ def test_names_are_cleaned_and_unique_in_any_capitalization():
     data["groups"][1]["name"] = "BILLS"
     category(data, "Vacation")["name"] = "groceries"
     found = problems(data)
-    assert any('Two groups are called "BILLS"' in p for p in found)
+    assert any('Two category groups are called "BILLS"' in p for p in found)
     assert any('Two categories are called "groceries"' in p for p in found)
     data = good()
     category(data, "Rent")["name"] = "x" * 81
     data["groups"][1]["name"] = "   "
     found = problems(data)
     assert any("longer than 80 characters" in p for p in found)
-    assert 'Group 2 has an empty "name".' in found
+    assert 'Category group 2 has an empty "name".' in found
 
 
 def test_every_group_has_a_category():
     data = good()
     data["groups"][0]["categories"] = []
-    assert "Group Bills has no categories: every group needs at least one." in problems(data)
+    assert "Category group Bills has no categories: every category group needs at least one." in problems(data)
     assert any(p.startswith('"groups" must be') for p in problems(good(groups=[])))
 
 
@@ -177,7 +177,7 @@ def test_a_field_it_doesnt_know_is_a_problem_at_every_level():
     category(data, "Rent")["months"]["2026-12"]["activity"] = 0
     found = problems(data)
     assert 'Leave out "accounts": the setup file has only format, version, from, months and groups.' in found
-    assert 'Group Bills: Leave out "hidden": a group has only name and categories.' in found
+    assert 'Category group Bills: Leave out "hidden": a category group has only name and categories.' in found
     assert 'Rent: Leave out "target": a category has only name, budgeted, note and months.' in found
     assert 'Rent, 2026-12: Leave out "activity": a month has only assigned, spent and available.' in found
 
@@ -187,7 +187,7 @@ def test_a_field_it_doesnt_know_is_a_problem_at_every_level():
 def test_the_groups_the_app_keeps_for_itself_are_refused(group):
     data = good()
     data["groups"][0]["name"] = group
-    assert any(p.startswith(f'Leave out the group "{group}": ') for p in problems(data))
+    assert any(p.startswith(f'Leave out the category group "{group}": ') for p in problems(data))
 
 
 @pytest.mark.parametrize("name", ["Income", "Ready to Assign", "Inflow: Ready to Assign", "starting balances"])
@@ -332,7 +332,8 @@ def test_a_half_written_file_waits_one_look_until_its_unchanged(ai):
     write_setup(ai, '{"format": "I Need A Budget setup", "groups": [')
     assert call(ai, "look_for_setup_file") == {"state": "waiting", "brought_over": False, "file": True}
     look = call(ai, "look_for_setup_file")
-    assert look["state"] == "problems" and look["problems"][0].startswith("The file isn't JSON (line 1")
+    assert look["state"] == "problems" and look["problems"] == [
+        "The file isn't whole JSON yet (line 1, column 48). Write the whole file again."]  # no Python words after it
     write_setup(ai, '{"format": "I Need A Budget setup", "groups": [{')  # still being written: waits again
     assert call(ai, "look_for_setup_file")["state"] == "waiting"
     write_setup(ai, good())
@@ -642,3 +643,21 @@ def test_the_setup_files_question_names_the_file_by_its_signature(ai):
     import os
     os.utime(path, (os.path.getmtime(path) + 5, os.path.getmtime(path) + 5))
     assert call(ai, "look_for_setup_file")["signature"] != first
+
+
+
+def test_start_over_refuses_when_nothing_has_come_over(app):
+    """A backstop for the page: Start over never removes your own categories when nothing came over."""
+    call(app, "use_starter_categories")
+    out = app.dispatch("start_over", [])
+    assert out == {"ok": False, "error": "Nothing has come over from an old budget to start over from."}
+    assert "Emergency Fund" in {n for _, cats in tree(app) for n in cats}
+
+
+def test_choose_files_without_the_apps_file_dialog_says_so(app):
+    assert app.dispatch("choose_and_import", []) == {"ok": False,
+                                                     "error": "That only works in the app, not in the preview."}
+
+
+def test_the_instructions_say_where_the_folder_goes_on_windows_too():
+    assert "to the Trash (the Recycle Bin on Windows)" in SHIPPED.read_text(encoding="utf-8")

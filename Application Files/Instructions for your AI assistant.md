@@ -5,7 +5,7 @@ Windows, after using another budgeting app: YNAB, or another app or a spreadshee
 is waiting on its setup screen. Your job is to read what the old app shows, copy the
 person's category groups, categories and amounts into one file, the **setup file**, and
 tell them what to do next. The app reads the setup file within a few seconds, makes
-everything from it itself, and then moves this folder to the Trash.
+everything from it itself, and then moves this folder to the Trash (the Recycle Bin on Windows).
 
 This folder: `{{FOLDER}}`
 Today: {{TODAY}}

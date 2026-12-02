@@ -795,7 +795,7 @@ def test_replacing_categories_of_yours_asks_first():
 
 
 def test_a_file_dropped_while_setting_up_redraws_its_step():
-    assert "if (!$('#onboard').hidden && (!ob.ai || ob.ai === 'export') && !payload.auto) {" in PAGE
+    assert "if (!$('#onboard').hidden && !ob.ai && !payload.auto) {" in PAGE
 
 
 def test_the_page_script_parses():
@@ -816,4 +816,38 @@ def test_closing_the_setup_files_question_is_not_now():
     assert "ob.declined = look.signature; ob.aiLook = look;" in PAGE
     assert "if (look.signature === ob.declined) {" in PAGE
     assert "Your setup file is ready. Its categories would replace yours." in PAGE
-    assert '<button class="btn" data-ob="ai-choose">Choose…</button>' in PAGE
+    assert '<span class="spacer"></span><button class="btn small" data-ob="ai-choose">Choose…</button>' in PAGE
+
+
+
+def test_an_export_dropped_on_the_new_screens_is_bring_it_over():
+    """#212's validation: a drop on the question, the export screen or the AI screen brought the categories over and
+    stayed put. Now it moves on to 1. Files with a toast that has Undo (the drop's step), the AI folder to the Trash."""
+    assert "if (!$('#onboard').hidden && payload.learnt && ['ask', 'export', 'wait'].includes(ob.ai) && !payload.auto) {" in PAGE
+    assert "if (ob.ai === 'wait') call('skip_setup_with_ai');" in PAGE
+    assert "if ('step' in payload) lastStep = payload.step;" in PAGE
+
+
+def test_choose_files_asks_before_replacing_categories_of_yours():
+    assert "let r = await call('choose_and_import');\n    if (r && r.ask_replace) {" in PAGE
+
+
+def test_closing_use_their_categories_keeps_the_pick():
+    assert "if (!r) { btn.disabled = false; btn.textContent = 'Bring it over'; return; }" in PAGE
+
+
+def test_the_new_screens_buttons_sit_where_setups_others_do():
+    # The AI screen: Back first at the bottom left, Skip plain on the right; no "Waiting…" while the ready line shows
+    assert '<div class="row" style="margin-top:16px"><button class="btn" data-ob="ai-back">Back</button>' in PAGE
+    assert "${look.state === 'replace' ? '' : '<span class=\"muted\">Waiting for your assistant…</span>'}" in PAGE
+    # The export screen: Look again in the bottom row beside Back, always
+    assert ('<button class="btn" data-ob="export-back">Back</button><button class="btn" data-ob="export-rescan">'
+            'Look again</button>') in PAGE
+    # Buttons inside notices are small, at the right
+    assert '<span class="spacer"></span><button class="btn small" data-ob="ai-copy-problems">' in PAGE
+
+
+def test_one_files_says_continue_unless_a_ticked_file_will_be_imported_and_tags_qfx():
+    assert "!f.already_imported && !f.refused && !f.needs_setup) ? 'Import and continue' : 'Continue'" in PAGE
+    assert "$$('input[data-file]', root).some(b => b.checked) ? 'Import and continue' : 'Continue'" in PAGE
+    assert "({ '.qfx': 'QFX', '.qbo': 'QBO' })" in PAGE
