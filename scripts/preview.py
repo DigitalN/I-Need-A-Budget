@@ -81,6 +81,20 @@ def prepare(data):
     return settings
 
 
+def trash(data, path):
+    """The preview's Trash: `<data>/Trash`, never the computer's."""
+    import shutil
+
+    bin_ = data / "Trash"
+    bin_.mkdir(exist_ok=True)
+    target, n = bin_ / Path(path).name, 1
+    while target.exists():
+        n += 1
+        target = bin_ / f"{Path(path).name} {n}"
+    shutil.move(str(path), str(target))
+    print(f"Trash: {path}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--data", default=str(Path.home() / "Library" / "Caches" / "I Need A Budget-preview"))
@@ -112,6 +126,8 @@ def main():
                              "suggested_folder": str(data.with_name(f"{data.name} budget folder"))},
         "open_license": lambda: subprocess.run(["open", "-t", str(ROOT / "LICENSE")], check=True) and True,
         "sync_folders": budget_folder.made_up_sync_folders,  # never this computer's own
+        "open_folder": lambda path: print(f"Open: {path}", flush=True) or True,  # no window on screen
+        "trash": lambda path: trash(data, path),  # a Trash of its own, inside the preview's folder
     })
     service.budget_folder_look(at_launch=True)  # as main.py does, before anything else
     service.read_imported_files()  # as the app does at launch, after an upgrade (issue #148)

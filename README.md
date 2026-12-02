@@ -83,8 +83,10 @@ behind it.
 - **Nothing twice.** Overlapping downloads are fine.
 - **Credit cards, YNAB-style.** Card spending sets money aside for the payment; assign
   extra to pay a card down faster.
-- **Coming from Actual Budget?** Leave its export in Downloads and the app learns how you
-  categorize from it.
+- **Coming from YNAB or Actual Budget?** While you set up a new budget, an AI assistant you
+  already use, like Claude, brings your categories, Budgeted amounts and the money in each
+  category over for you. Drop the old app's export on the first step too, and the app learns
+  from it which payees go in which category.
 
 ## One budget, on any of your computers
 

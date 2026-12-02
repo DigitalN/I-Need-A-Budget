@@ -727,3 +727,21 @@ def test_a_file_in_another_currency_waits_in_the_inbox_with_dont_import():
     assert "<b>${esc(f.filename)}</b> is in ${esc(f.currency)}; your budget is in ${esc(f.budget)}." in notice
     assert re.findall(r'data-act="([a-z-]+)"', notice) == ["ignore-file"] and "Don't import" in notice
     assert "act === 'ignore-file'" in PAGE
+
+
+def test_every_onboarding_action_is_handled():
+    """Every data-ob button does something in onboardingAction (issue #212 added the AI assistant's)."""
+    acts = set(re.findall(r'data-ob="([a-z-]+)"', PAGE))
+    assert {"ai-yes", "ai-no", "ai-open", "ai-copy", "ai-copy-problems", "ai-skip"} <= acts
+    assert [a for a in acts if f"a === '{a}'" not in PAGE] == []
+
+
+def test_the_ai_assistants_two_screens_say_what_the_issue_says():
+    for words in ("Coming from YNAB or Actual Budget?", "Bring your categories and amounts over with an AI assistant, like Claude.",
+                  "No, start fresh", "Yes, use an AI assistant", "Bring your budget over",
+                  "1. Open an AI assistant that can work with files on this computer, like Claude.",
+                  "2. Give it this folder:", "3. Paste this in:", "Copy for your assistant", "Waiting for your assistant…",
+                  "What you share with your AI assistant goes to the company that makes it. It only needs your categories "
+                  "and amounts: never share account numbers or passwords."):
+        assert words in PAGE, words
+    assert "document.execCommand('copy')" in PAGE and "navigator.clipboard.writeText" in PAGE

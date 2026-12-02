@@ -266,7 +266,7 @@ CREATE TABLE IF NOT EXISTS budget (
     PRIMARY KEY (month, category_id)
 );
 
--- Categorised examples learnt from another app's export (Actual Budget), used like
+-- Categorised examples learnt from another app's export (YNAB, Actual Budget), used like
 -- past transactions when guessing categories.
 CREATE TABLE IF NOT EXISTS examples (
     id INTEGER PRIMARY KEY,

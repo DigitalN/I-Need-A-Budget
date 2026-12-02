@@ -3280,21 +3280,101 @@ async function settingsAction(btn) {
 // ── onboarding ──────────────────────────────────────────
 // Step -1 comes first while there's no budget folder yet (docs/adr/0008): start a new budget in a folder you choose,
 // or open the one you have from its folder (straight to the Dashboard).
-const ob = { step: 0, files: null, results: null };
+// `ob.ai`: "Coming from YNAB or Actual Budget?" ('ask') and Bring your budget over ('wait'), between Where your budget
+// lives and 1. Files, unnumbered (issue #212, docs/adr/0010). Asked once a new budget is started in its folder, and at
+// every launch until setup's finished, unless a setup file has gone in; a setup file already there is looked at first.
+const ob = { step: 0, files: null, results: null, ai: null };
+// An old budgeting app's export on 1. Files (importer.LEARNT_FORMATS): learnt from, never imported.
+const EXPORTS = { actual: 'Actual Budget', ynab: 'YNAB' };
 async function showOnboarding() {
   $('#onboard').hidden = false;
   if (state.folder && state.folder.state === 'none') ob.step = -1;
+  else await lookAtLaunch();
   await renderOnboarding();
+}
+async function lookAtLaunch() {
+  const look = await call('look_for_setup_file');
+  if (look.state === 'taken') return broughtOver(look);
+  if (look.state === 'problems' || look.file) {
+    ob.aiInfo = await call('setup_with_ai');
+    ob.ai = 'wait'; ob.aiLook = look;
+  } else if (!look.brought_over) ob.ai = 'ask';
+}
+// A setup file went in: its toast, then 1. Files (2. Your categories has its list).
+function broughtOver(look) {
+  ob.ai = null; ob.aiLook = null; ob.step = 0; ob.files = null;
+  toast(look.message, { long: true });
+}
+// Bring your budget over looks for the setup file every few seconds while it shows. It redraws only when what it
+// found changed, so a selection in the prompt isn't lost.
+const AI_LOOK_EVERY = 3000;
+function watchForSetupFile() {
+  if (ob.aiTimer) return;
+  ob.aiTimer = setInterval(async () => {
+    if (ob.ai !== 'wait' || $('#onboard').hidden) { clearInterval(ob.aiTimer); ob.aiTimer = null; return; }
+    if (ob.aiLooking) return;
+    ob.aiLooking = true;
+    try {
+      const look = await call('look_for_setup_file');
+      if (ob.ai !== 'wait') return;
+      if (look.state === 'taken') { broughtOver(look); return await renderOnboarding(); }
+      const shown = JSON.stringify(ob.aiLook && ob.aiLook.problems), now = JSON.stringify(look.problems);
+      ob.aiLook = look;
+      if (shown !== now) await renderOnboarding();
+    } catch (e) {
+      if (!(e instanceof UserFacingError)) throw e;
+    } finally { ob.aiLooking = false; }
+  }, AI_LOOK_EVERY);
+}
+// Puts text on the clipboard: the page's own copy inside the click (WebKit and WebView2 both allow it), else the
+// Clipboard API. False when neither could.
+async function copyText(text) {
+  const box = document.createElement('textarea');
+  box.value = text; box.setAttribute('readonly', '');
+  box.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
+  ($('#dlg').open ? $('#dlg') : document.body).appendChild(box);
+  box.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  box.remove();
+  if (!ok && navigator.clipboard) {
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { ok = false; }
+  }
+  return ok;
 }
 async function renderOnboarding() {
   const root = $('#onboard');
   if (ob.step === -1 && !(state.folder && state.folder.state === 'none')) ob.step = 0;
   const steps = ['Files', 'Categories', 'Balances', 'Start'];
-  const head = `<div class="row"><svg viewBox="0 0 32 32" width="34" height="34"><rect x="1" y="5" width="30" height="22" rx="5" fill="#1f9d55"/><path d="M3 9l13 9 13-9" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  const head = ob.ai ? `<div class="row"><svg viewBox="0 0 32 32" width="34" height="34"><rect x="1" y="5" width="30" height="22" rx="5" fill="#1f9d55"/><path d="M3 9l13 9 13-9" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h1>Let's set up your budget</h1></div>
+    <div class="steps">${steps.map(s => `<div title="${s}"></div>`).join('')}</div>` : `<div class="row"><svg viewBox="0 0 32 32" width="34" height="34"><rect x="1" y="5" width="30" height="22" rx="5" fill="#1f9d55"/><path d="M3 9l13 9 13-9" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <h1>Let's set up your budget</h1></div>
     <div class="steps">${steps.map((s, i) => `<div class="${i <= ob.step ? 'done' : ''}" title="${s}"></div>`).join('')}</div>`;
   let body = '';
-  if (ob.step === -1) {
+  if (ob.ai === 'ask') {
+    body = `<h3>Coming from YNAB or Actual Budget?</h3>
+      <p class="muted">Bring your categories and amounts over with an AI assistant, like Claude.</p>
+      <div class="row" style="margin-top:16px"><span class="spacer"></span><button class="btn" data-ob="ai-no">No, start fresh</button>
+        <button class="btn primary" data-ob="ai-yes">Yes, use an AI assistant</button></div>`;
+  } else if (ob.ai === 'wait') {
+    const info = ob.aiInfo, look = ob.aiLook || {};
+    body = `<h3>Bring your budget over</h3>
+      <div class="card ai-steps">
+        <div class="settings-row"><div class="what"><b>1. Open an AI assistant that can work with files on this computer, like Claude.</b></div></div>
+        <div class="settings-row"><div class="what"><b>2. Give it this folder:</b><span class="mono path">${esc(info.folder)}</span></div>
+          <button class="btn" data-ob="ai-open">Open</button></div>
+        <div class="settings-row"><div class="what"><b>3. Paste this in:</b><span class="mono path ai-prompt">${esc(info.prompt)}</span></div>
+          <button class="btn" data-ob="ai-copy">Copy</button></div>
+      </div>
+      <p class="small muted">What you share with your AI assistant goes to the company that makes it. It only needs your categories and amounts: never share account numbers or passwords.</p>
+      ${look.state === 'problems' ? `<div class="notice bad ai-problems"><div><b>The setup file can't be used yet:</b>
+        <ul>${look.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>
+        <span class="small">Paste this into your assistant's chat: it writes the file again, and the app looks again on its own.</span></div>
+        <button class="btn" data-ob="ai-copy-problems">Copy for your assistant</button></div>` : ''}
+      <div class="row" style="margin-top:16px"><span class="muted">Waiting for your assistant…</span><span class="spacer"></span>
+        <button class="btn" data-ob="ai-skip">Skip</button></div>`;
+  } else if (ob.step === -1) {
     const places = ob.places || (ob.places = await call('budget_folder_places'));
     body = `<h3>Where your budget lives</h3>
       <p class="muted">Your budget is kept in a folder you choose, whole, with its backups and imported files. ${esc(syncLine(places))}</p>
@@ -3316,8 +3396,8 @@ async function renderOnboarding() {
           <div><b>${esc(f.filename)}</b><div class="small muted">${esc(f.error)} It won't be imported.</div></div></label>` : f.needs_setup ? `<label><button type="button" data-ob="setup" data-file="${i}" class="btn small">Set up…</button>
           <div><b>${esc(f.filename)}</b><div class="small muted">${plural(f.rows, 'transaction')}${f.first_date ? `, ${dayYear(f.first_date)} – ${dayYear(f.last_date)}` : ''} · ${f.needs_setup === 'layout' ? 'show the app its columns once' : 'which account is it for?'}</div></div>
           <span class="tag">CSV</span></label>` : `<label><input type="checkbox" data-file="${i}" ${f.already_imported ? '' : 'checked'}>
-          <div><b>${esc(f.account_name || f.filename)}</b> <span class="muted small">${esc(f.filename)}</span><div class="small muted">${f.format === 'actual' ? 'Learn your categories and which payees go where' : `${plural(f.rows, 'transaction')}, ${dayYear(f.first_date)} – ${dayYear(f.last_date)}`}${f.already_imported ? ' · already imported' : ''}</div></div>
-          <span class="tag ${f.format === 'actual' ? 'info' : ''}">${f.format === 'actual' ? 'Actual Budget' : f.format === 'ofx' ? 'OFX' : 'CSV'}</span></label>`).join('')
+          <div><b>${esc(f.account_name || f.filename)}</b> <span class="muted small">${esc(f.filename)}</span><div class="small muted">${EXPORTS[f.format] ? 'Learn which payees go where' : `${plural(f.rows, 'transaction')}, ${dayYear(f.first_date)} – ${dayYear(f.last_date)}`}${f.already_imported ? ' · already imported' : ''}</div></div>
+          <span class="tag ${EXPORTS[f.format] ? 'info' : ''}">${EXPORTS[f.format] || (f.format === 'ofx' ? 'OFX' : 'CSV')}</span></label>`).join('')
         : `<div class="empty"><b>No bank files in ${esc(ob.files.folder)}</b>Download some, then look again.</div>`}</div>
       ${ob.results ? `<div class="notice info" style="margin-top:12px">${esc(ob.results)}</div>` : ''}
       <div class="row" style="margin-top:16px"><button class="btn" data-ob="rescan">Look again</button><button class="btn" data-ob="choose">Choose files…</button><span class="spacer"></span>
@@ -3357,7 +3437,8 @@ async function renderOnboarding() {
       <div class="row" style="margin-top:16px"><button class="btn" data-ob="back">Back</button><span class="spacer"></span><button class="btn primary" data-ob="finish">Start budgeting</button></div>`;
   }
   root.innerHTML = `<div class="inner">${head}${body}</div>`;
-  if (ob.step === 1) {
+  if (ob.ai === 'wait') watchForSetupFile();
+  if (ob.step === 1 && !ob.ai) {
     const follow = () => {
       if (hasOwnCategory()) ob.needCategory = false;
       $('#ob-starter').hidden = state.categories.some(g => g.role === 'normal');
@@ -3375,12 +3456,24 @@ async function onboardingAction(btn) {
     const path = a === 'folder-new' ? suggested : await pickFolder(suggested);
     const done = path && await placeBudget(path);
     if (done !== 'moved') return;  // nothing chosen, or the budget there was opened (openBudget drew what's next)
+    ob.ai = 'ask';  // a new budget: Coming from YNAB or Actual Budget? (issue #212)
   } else if (a === 'folder-open') {
     const path = await pickFolder(((ob.places || [])[0] || {}).folder || state.boot.app.suggested_folder);
     if (!path) return;
     const look = await call('look_in_budget_folder', [path]);
     if (look.budget) return openBudget(path);
     return toast(look.moved ? movedAwayText(look.moved) : 'There\'s no budget in this folder.', { error: true });
+  } else if (a === 'ai-no') { ob.ai = null; }
+  else if (a === 'ai-yes') {
+    ob.aiInfo = await call('setup_with_ai');
+    ob.ai = 'wait'; ob.aiLook = null;
+  } else if (a === 'ai-open') { return void await call('open_setup_folder'); }
+  else if (a === 'ai-copy' || a === 'ai-copy-problems') {
+    const copied = await copyText(a === 'ai-copy' ? ob.aiInfo.prompt : ob.aiLook.copy);
+    return void toast(copied ? 'Copied' : 'Couldn\'t copy it: select the text and copy it yourself.', { error: !copied });
+  } else if (a === 'ai-skip') {
+    await call('skip_setup_with_ai');
+    ob.ai = null; ob.aiLook = null; ob.step = 0;
   } else if (a === 'rescan') { ob.files = null; ob.results = null; }
   else if (a === 'choose') {
     const r = await call('choose_and_import');

@@ -11,6 +11,8 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 
+MAX_CENTS = 100_000_000_000  # $1,000,000,000.00: the most any amount may be (the page's parseMoney refuses more too)
+
 _DECIMAL_COMMA = re.compile(r"\d+,\d{1,2}")            # 12,34
 _THOUSANDS_COMMAS = re.compile(r"\d+(?:,\d{3})+(?:\.\d+)?")  # 1,234  1,234,567.89
 _EUROPEAN = re.compile(r"\d{1,3}(?:\.\d{3})+,\d{1,2}")    # 1.234,56

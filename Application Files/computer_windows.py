@@ -653,6 +653,26 @@ class Windows(Computer):
             raise ValueError(f"Not a web page: {url}")
         os.startfile(str(url))
 
+    def trash(self, path):
+        """The shell's own delete with undo (SHFileOperationW, FOF_ALLOWUNDO): into the Recycle Bin. Where there's
+        none (some network drives), Windows asks before deleting it for good (FOF_WANTNUKEWARNING)."""
+        import ctypes
+        from ctypes import wintypes
+
+        class SHFILEOPSTRUCTW(ctypes.Structure):
+            _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                        ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                        ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+
+        FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI, FOF_WANTNUKEWARNING = (
+            3, 0x4, 0x10, 0x40, 0x400, 0x4000)
+        op = SHFILEOPSTRUCTW(None, FO_DELETE, str(Path(path).resolve()) + "\0", None,
+                             FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING,
+                             False, None, None)
+        result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+        if result or op.fAnyOperationsAborted:
+            raise OSError(f"the Recycle Bin refused it (error {result:#x})" if result else "it was called off")
+
     # ── where the app is installed ──
 
     def installed_app(self):

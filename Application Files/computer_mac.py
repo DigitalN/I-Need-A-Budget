@@ -239,6 +239,14 @@ class Mac(Computer):
 
         NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(url))
 
+    def trash(self, path):
+        from Foundation import NSURL, NSFileManager
+
+        ok, _, error = NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(
+            NSURL.fileURLWithPath_(str(path)), None, None)
+        if not ok:
+            raise OSError(str(error.localizedDescription()) if error else "the Trash refused it")
+
     # ── where the app is installed ──
 
     def installed_app(self):
