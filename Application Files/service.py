@@ -557,7 +557,8 @@ class BudgetService:
                     {"from": "YNAB" if first == "ynab" else "Actual Budget", "months": [], "categories": {}})))
             again = self._inbox(c).recheck()
             undoes = [f"The categories brought over from {setup.source} are deleted."] if setup else []
-            undoes.append(f"What the app learnt from {names} is forgotten.")
+            if learnt["examples"]:
+                undoes.append(f"What the app learnt from {names} is forgotten.")
             if made:
                 undoes.append("The category it made is deleted." if len(made) == 1
                               else f"The {len(made)} categories it made are deleted.")

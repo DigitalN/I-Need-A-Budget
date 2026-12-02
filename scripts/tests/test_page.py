@@ -756,3 +756,8 @@ def test_the_ai_assistants_two_screens_say_what_the_issue_says():
 def test_an_export_that_teaches_nothing_says_why_and_a_setup_files_toast_has_undo():
     assert "for categories you don't have" in PAGE
     assert "toast(look.message, { long: true, action: undoAction });" in PAGE
+
+
+def test_way_ones_notice_isnt_repeated_by_the_line_for_everyone_and_learnt_0_isnt_said():
+    assert "${ob.way === 'export' ? '' : `<p class=\"small muted\">Coming from YNAB or Actual Budget?" in PAGE
+    assert "${r.learnt.examples ? ` · learnt ${plural(r.learnt.examples, 'example')}` : ''}" in PAGE

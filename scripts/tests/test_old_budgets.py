@@ -269,3 +269,40 @@ def test_an_exports_names_the_app_keeps_are_stepped_around(app):
     call(app, "import_files", [str(ynab_zip(app.test_downloads, rows))])
     names = [n for _, cats in tree(app) for n in cats]
     assert names.count("Sample Visa payment") == 1 and "sample visa payment" not in names
+
+
+def test_actuals_months_run_to_the_last_spending_after_the_last_budget_month(tmp_path):
+    """Someone who stopped assigning but went on categorizing keeps that spending (the review of 8ff19ec)."""
+    conn = actual_db(tmp_path / "db.sqlite", budgets=[("food", 202610, 60000, 0)],
+                     spending=[("food", 20261105, -20000), ("food", 20261203, -50000), ("hid", 20270105, -100)])
+    setup = old_budgets.actual_plan(conn)
+    assert setup.months == ["2026-10", "2026-11", "2026-12"]  # a hidden category's spending doesn't stretch them
+    assert {c.name: c for c in setup.categories}["Groceries"].months == {
+        "2026-10": (60000, 0, 60000), "2026-11": (0, -20000, 40000), "2026-12": (0, -50000, -10000)}
+
+
+@pytest.mark.parametrize("note, budgeted", [
+    ("#template-2 400", 40000),
+    ("#template 10 repeat every week starting 2026-01-05", 4333),
+    ("#template 20 repeat every 2 weeks", 4333),
+    ("#template 1200 repeat every 2 years", 5000),
+    ("#template 600 repeat every year", 5000),
+    ("#template 10 repeat every week starting someday", None),
+    ("#template 50% of Income", None),
+])
+def test_actuals_templates_as_people_write_them(note, budgeted):
+    assert old_budgets._template_budget(note) == budgeted
+
+
+def test_nothing_learnt_is_not_said(app):
+    rows = ROWS
+    path = app.test_downloads / "YNAB Export - Sample Plan as of 2026-12-16 1015.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("YNAB Export - Sample Plan as of 2026-12-16 1015 - Plan.csv", plan(rows))
+        z.writestr("YNAB Export - Sample Plan as of 2026-12-16 1015 - Register.csv",
+                   '"Account","Flag","Date","Payee","Category Group/Category","Category Group","Category","Memo",'
+                   '"Outflow","Inflow","Cleared"\n"Sample Chequing","","12/01/2026","Starting Balance",'
+                   '"Inflow: Ready to Assign","Inflow","Ready to Assign","","$0.00","$500.00","Cleared"\n')
+    out = call(app, "import_files", [str(path)])
+    assert out["learnt"]["examples"] == 0
+    assert call(app, "undo_step")["undoes"] == "The categories brought over from YNAB are deleted."

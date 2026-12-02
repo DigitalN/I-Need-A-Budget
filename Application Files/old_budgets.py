@@ -96,8 +96,9 @@ def actual_plan(conn):
     """Actual's budget (`db.sqlite`, opened read-only by importer.py): its groups and categories (deleted, hidden
     and income ones left out), each month's Assigned (`zero_budgets`), Spent (its transactions) and Available
     (carried in + Assigned + Spent; what it carries is last month's Available above zero, or below zero too when last
-    month's row has `carryover = 1`). The months run from the first with a budget row or a transaction to the last
-    budget month, future months included. Budgeted from the `#template` lines in its note; the note itself, template
+    month's row has `carryover = 1`). The months run from the first with a budget row or a transaction to the later of
+    the last budget month (future months included) and the last month a kept category has a transaction: someone who
+    stopped assigning but went on categorizing keeps that spending. Budgeted from the `#template` lines in its note; the note itself, template
     lines and all. A tracking budget (no `zero_budgets`, rows in `reflect_budgets`) gives only Budgeted, its most
     recent amount, with no months. None when it has no categories. Raises sqlite3.Error for a schema it doesn't
     know."""
@@ -134,9 +135,10 @@ def actual_plan(conn):
         key = (category, _actual_month(month))
         spent[key] = spent.get(key, 0) + int(total or 0)
     if budgets:
+        kept = {cid for rows in cats.values() for cid, _ in rows}
         budget_months = [m for _, m in assigned]
-        first = min(budget_months + [m for _, m in spent])
-        months = months_between(first, max(budget_months))
+        spent_months = [m for c, m in spent if c in kept]
+        months = months_between(min(budget_months + spent_months), max(budget_months + spent_months))
     else:
         months = []
     out = []
@@ -167,12 +169,14 @@ def _actual_month(value):
     return f"{text[:4]}-{text[4:6]}"
 
 
-_TEMPLATE = re.compile(r"^\s*#template\s+(?:up to\s+)?\$?(\d+(?:\.\d{1,2})?)\s*(repeat every (week|year))?\s*$", re.I)
+_TEMPLATE = re.compile(r"^\s*#template(?:-\d+)?\s+(?:up to\s+)?\$?(\d+(?:\.\d{1,2})?)"
+                       r"(?:\s+repeat every (?:(\d+) )?(weeks?|years?)(?:\s+starting \d{4}-\d{2}-\d{2})?)?\s*$", re.I)
 
 
 def _template_budget(note):
-    """A monthly Budgeted from Actual's `#template` lines: `#template 400` and `#template up to 150` are monthly;
-    `repeat every week` is × 52 ÷ 12 and `repeat every year` ÷ 12, rounded to the cent. Several plain ones add up.
+    """A monthly Budgeted from Actual's `#template` lines (a priority, `#template-2`, allowed): `#template 400` and
+    `#template up to 150` are monthly; `repeat every week` (`starting 2026-01-05` allowed) is × 52 ÷ 12, `every N weeks`
+    × 52 ÷ 12N, `every year` ÷ 12 and `every N years` ÷ 12N, rounded to the cent. Several plain ones add up.
     None when there's none, or any is another kind (a date, a percentage, a schedule...: those stay in the note)."""
     lines = [line for line in note.splitlines() if line.strip().lower().startswith("#template")]
     if not lines:
@@ -182,9 +186,13 @@ def _template_budget(note):
         m = _TEMPLATE.match(line)
         if not m:
             return None
-        cents = to_cents(m.group(1))
-        if m.group(3):
-            cents = round(cents * 52 / 12) if m.group(3).lower() == "week" else round(cents / 12)
+        cents, every, unit = to_cents(m.group(1)), int(m.group(2) or 1), (m.group(3) or "").lower()
+        if every < 1:
+            return None
+        if unit.startswith("week"):
+            cents = round(cents * 52 / (12 * every))
+        elif unit.startswith("year"):
+            cents = round(cents / (12 * every))
         total += cents
     return total
 

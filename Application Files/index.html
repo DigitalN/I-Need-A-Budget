@@ -3401,7 +3401,7 @@ async function renderOnboarding() {
         <div class="small" style="margin-top:6px">YNAB's export doesn't have your targets. To bring them over as Budgeted amounts, use an AI assistant instead.</div></div>
         <button class="btn small" data-ob="ai-notice">Use an AI assistant</button></div>` : ''}
       <p class="muted">From your bank's website, download a few months of transactions for each account. Pick <b>Quicken (QFX)</b> or <b>Money (OFX)</b> if it's offered: those include the balance and need no setting up. CSV works too. Overlapping files are fine: nothing is imported twice.</p>
-      <p class="small muted">Coming from YNAB or Actual Budget? Drop its export here too, and the app brings your categories, amounts and payees over. In YNAB: your plan's name → Export Plan. In Actual: Settings → Export data.</p>
+      ${ob.way === 'export' ? '' : `<p class="small muted">Coming from YNAB or Actual Budget? Drop its export here too, and the app brings your categories, amounts and payees over. In YNAB: your plan's name → Export Plan. In Actual: Settings → Export data.</p>`}
       <div class="card filelist">${files.length ? files.map((f, i) => f.refused ? `<label><span></span>
           <div><b>${esc(f.filename)}</b><div class="small muted">${esc(f.error)} It won't be imported.</div></div></label>` : f.needs_setup ? `<label><button type="button" data-ob="setup" data-file="${i}" class="btn small">Set up…</button>
           <div><b>${esc(f.filename)}</b><div class="small muted">${plural(f.rows, 'transaction')}${f.first_date ? `, ${dayYear(f.first_date)} – ${dayYear(f.last_date)}` : ''} · ${f.needs_setup === 'layout' ? 'show the app its columns once' : 'which account is it for?'}</div></div>
@@ -3569,7 +3569,7 @@ function summarizeImport(r) {
     if (!results.slice(i + 1).some(y => y.filename === x.filename))
       for (const s of (r.skipped || []).filter(s => s.filename === x.filename)) parts.push(skippedNote(s));
   });
-  if (r.learnt) parts.push(`${r.learnt.brought ? `${r.learnt.brought} · learnt ${plural(r.learnt.examples, 'example')}`
+  if (r.learnt) parts.push(`${r.learnt.brought ? `${r.learnt.brought}${r.learnt.examples ? ` · learnt ${plural(r.learnt.examples, 'example')}` : ''}`
     : `learnt ${plural(r.learnt.examples, 'example')} from ${r.learnt.filename}`}${r.learnt.skipped
     ? ` · ${plural(r.learnt.skipped, 'row')} for categories you don't have` : ''}`);
   for (const e of r.errors || []) parts.push(`${e.filename}: ${e.error}`);
