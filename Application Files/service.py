@@ -1393,7 +1393,8 @@ class BudgetService:
         with self.db.read() as c:
             asking = self._bringing(c) == "ask"
         if asking and replace is None:  # "Use your setup file's categories?": Keep mine is skip_setup_with_ai
-            return self._setup_state("replace", file=True, source=setup.source)
+            # `signature`: which file this is, so the page asks once about it ("not now" until it changes)
+            return self._setup_state("replace", file=True, source=setup.source, signature=f"{st.st_mtime}:{st.st_size}")
         with self.db.write(f"Bring over from {setup.source}") as c:
             if asking:
                 self._remove_yours(c)

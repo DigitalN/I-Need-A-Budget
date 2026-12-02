@@ -733,7 +733,7 @@ def test_every_onboarding_action_is_handled():
     """Every data-ob button does something in onboardingAction (issue #212 added the AI assistant's)."""
     acts = set(re.findall(r'data-ob="([a-z-]+)"', PAGE))
     assert {"way-export", "ai-yes", "ai-no", "ai-notice", "ai-open", "ai-copy", "ai-copy-problems", "ai-skip",
-            "ai-back", "files-back", "step", "export-back", "export-rescan", "export-bring"} <= acts
+            "ai-back", "files-back", "step", "export-back", "export-rescan", "export-bring", "ai-choose"} <= acts
     assert [a for a in acts if f"a === '{a}'" not in PAGE] == []
 
 
@@ -809,3 +809,11 @@ def test_the_page_script_parses():
     script = "\n".join(re.findall(r"<script>([\s\S]*?)</script>", PAGE))
     subprocess.run([node, "-e", "new Function(require('fs').readFileSync(0, 'utf8'))"], input=script, text=True,
                    check=True)
+
+
+def test_closing_the_setup_files_question_is_not_now():
+    """✕ once asked again every 3 seconds: now that file waits with a line and Choose…, and a changed one asks."""
+    assert "ob.declined = look.signature; ob.aiLook = look;" in PAGE
+    assert "if (look.signature === ob.declined) {" in PAGE
+    assert "Your setup file is ready. Its categories would replace yours." in PAGE
+    assert '<button class="btn" data-ob="ai-choose">Choose…</button>' in PAGE

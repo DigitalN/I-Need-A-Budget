@@ -3324,9 +3324,13 @@ function watchForSetupFile() {
       if (look.state === 'taken') { broughtOver(look); return await renderOnboarding(); }
       if (look.state === 'replace') {
         if (ob.asking) return;
+        if (look.signature === ob.declined) {  // closed with ✕: its line waits on the screen instead
+          if (!ob.aiLook || ob.aiLook.state !== 'replace') { ob.aiLook = look; await renderOnboarding(); }
+          return;
+        }
         ob.asking = true;
-        try { if (await setupFileAsks(look)) return await renderOnboarding(); } finally { ob.asking = false; }
-        return;
+        try { await setupFileAsks(look); } finally { ob.asking = false; }
+        return await renderOnboarding();  // taken, set aside, or closed with ✕ (its line shows)
       }
       const shown = JSON.stringify((ob.aiLook && ob.aiLook.problems) || null), now = JSON.stringify(look.problems || null);
       ob.aiLook = look;
@@ -3356,7 +3360,11 @@ async function importAsking(paths) {
 // the Trash) and setup goes on to 1. Files.
 async function setupFileAsks(look) {
   const use = await askReplace(look.source, true);
-  if (use === null) return false;
+  if (use === null) {  // ✕ is "not now": this file isn't asked about again (its line has Choose…); a changed one is
+    ob.declined = look.signature; ob.aiLook = look;
+    return false;
+  }
+  ob.declined = null;
   if (use) {
     const taken = await call('look_for_setup_file', { replace: true });
     if (taken.state === 'taken') broughtOver(taken);
@@ -3431,6 +3439,8 @@ async function renderOnboarding() {
           <button class="btn" data-ob="ai-copy">Copy</button></div>
       </div>
       <p class="small muted">What you share with your AI assistant goes to the company that makes it. It only needs your categories and amounts: never share account numbers or passwords.</p>
+      ${look.state === 'replace' ? `<div class="notice info ai-ready"><div>Your setup file is ready. Its categories would replace yours.</div>
+        <button class="btn" data-ob="ai-choose">Choose…</button></div>` : ''}
       ${look.state === 'problems' ? `<div class="notice bad ai-problems"><div><b>The setup file can't be used yet:</b>
         <ul>${look.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>
         <span class="small">Paste this into your assistant's chat: it writes the file again, and the app looks again on its own.</span></div>
@@ -3543,6 +3553,8 @@ async function onboardingAction(btn) {
     const said = summarizeImport(r);
     toast(said, r.learnt && r.learnt.brought ? { long: true, action: undoAction } : {});
     ob.ai = null; ob.step = 0; ob.files = null; ob.results = said;
+  } else if (a === 'ai-choose') {  // the setup file you closed the question on: asked again
+    if (!await setupFileAsks(ob.aiLook)) return renderOnboarding();
   } else if (a === 'ai-yes' || a === 'ai-notice') {
     ob.aiInfo = await call('setup_with_ai');
     ob.ai = 'wait'; ob.aiLook = null;

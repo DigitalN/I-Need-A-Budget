@@ -629,3 +629,16 @@ def test_one_files_back_is_offered_only_until_categories_come_over(ai):
     assert call(ai, "scan_downloads")["brought_over"] is False
     bring(ai, good())
     assert call(ai, "scan_downloads")["brought_over"] is True
+
+
+
+def test_the_setup_files_question_names_the_file_by_its_signature(ai):
+    """The page asks once per file: ✕ waits for a changed one (its time and size)."""
+    call(ai, "use_starter_categories")
+    call(ai, "setup_with_ai")
+    path = write_setup(ai, good())
+    first = call(ai, "look_for_setup_file")["signature"]
+    assert call(ai, "look_for_setup_file")["signature"] == first
+    import os
+    os.utime(path, (os.path.getmtime(path) + 5, os.path.getmtime(path) + 5))
+    assert call(ai, "look_for_setup_file")["signature"] != first
