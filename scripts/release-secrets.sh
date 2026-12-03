@@ -110,7 +110,7 @@ finish() {
 # ──────────────────────────────────────────────────────────────────────────
 
 REPO="DigitalN/I-Need-A-Budget"
-MAINTAINER="DigitalN"   # the release environment's required reviewer
+MAINTAINER="DigitalN"   # the GitHub login that sets up the release environment
 ENVIRONMENT="release"
 TEAM="XT4LT7MS6Y"       # installed Mac copies take updates signed by this team only
 PUBLIC_KEY_FILE="Application Files/release-key.pub"
@@ -202,11 +202,11 @@ has_secret() {
   [[ -n "$(printf '%s\n' "$list" | awk -F'\t' -v n="$1" '$1 == n')" ]]
 }
 
-# The environment in one line: reviewers|prevent self-review|admins bypass|custom branches.
+# The environment in one line: reviewers|admins bypass|custom branches.
 environment_line() {
   gh api "repos/$REPO/environments/$ENVIRONMENT" --jq '
     ([.protection_rules[]? | select(.type == "required_reviewers")] | first) as $r
-    | [([$r.reviewers[]? | .reviewer.login // .reviewer.slug] | join(",")), ($r.prevent_self_review | tostring),
+    | [([$r.reviewers[]? | .reviewer.login // .reviewer.slug] | join(",")),
        (.can_admins_bypass | tostring), (.deployment_branch_policy.custom_branch_policies // false | tostring)]
     | join("|")'
 }
@@ -217,10 +217,11 @@ branch_policies() {
     --jq '.branch_policies[] | "\(.id) \(.type // "branch") \(.name)"'
 }
 
+# No required reviewer since 2026-12-03 (docs/adr/0009): a run started on main publishes once every check
+# passes. Only main reaches the secrets, and administrators can't bypass that.
 setup_environment() {
-  local id policies pid ptype pname
-  id=$(gh api "users/$MAINTAINER" --jq .id) || fail "Couldn't look up $MAINTAINER on GitHub."
-  printf '{"reviewers":[{"type":"User","id":%s}],"prevent_self_review":false,"can_admins_bypass":false,"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' "$id" |
+  local policies pid ptype pname
+  printf '{"reviewers":[],"wait_timer":0,"prevent_self_review":false,"can_admins_bypass":false,"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' |
     gh api -X PUT "repos/$REPO/environments/$ENVIRONMENT" --input - >/dev/null ||
     fail "GitHub didn't take the $ENVIRONMENT environment's settings."
   policies=$(branch_policies) || fail "Couldn't read which branches the environment deploys from."
@@ -240,15 +241,13 @@ EOF
 
 # ✓/✗ for each setting; fails when one isn't as it should be.
 show_environment() {
-  local line reviewers self bypass custom branches="" wrong=0
+  local line reviewers bypass custom branches="" wrong=0
   line=$(environment_line) || { bad "Couldn't read the $ENVIRONMENT environment"; return 1; }
-  IFS='|' read -r reviewers self bypass custom <<<"$line"
-  if [[ ",$reviewers," == *",$MAINTAINER,"* ]]; then ok "Required reviewer: $reviewers"
-  else bad "$MAINTAINER isn't its required reviewer"; wrong=1; fi
-  if [[ "$self" == false ]]; then ok "Self-reviews allowed: you approve the runs Claude starts with your login"
-  else bad "Prevent self-reviews is on: you couldn't approve your own runs"; wrong=1; fi
+  IFS='|' read -r reviewers bypass custom <<<"$line"
+  if [[ -z "$reviewers" ]]; then ok "No required reviewer: a release run publishes once every check passes"
+  else bad "It has a required reviewer ($reviewers): every release run would wait for an Approve"; wrong=1; fi
   if [[ "$bypass" == false ]]; then ok "Administrators can't bypass it"
-  else bad "Administrators can bypass the Approve"; wrong=1; fi
+  else bad "Administrators can bypass it"; wrong=1; fi
   if [[ "$custom" == true ]]; then branches=$(branch_policies 2>/dev/null | awk '{print $2 " " $3}' | tr '\n' ';') || branches=""; fi
   if [[ "$branches" == "branch main;" ]]; then ok "Deploys from main only"
   else bad "It should deploy from main only"; wrong=1; fi
@@ -475,11 +474,9 @@ status() {
 stage_environment() {
   stage "The release environment on GitHub"
   say "Release runs can reach the secrets only through a GitHub environment, \"$ENVIRONMENT\":"
-  step "$MAINTAINER is its required reviewer: every release run waits for your Approve."
-  step "Prevent self-reviews is off: Claude starts release runs with your own gh login,"
-  say  "  so the Approve is yours to give."
-  step "Administrators can't bypass it: no run skips the Approve."
-  step "It deploys from main only."
+  step "No required reviewer: a release run started on main publishes once every check passes."
+  step "It deploys from main only: no run from another branch reaches the secrets."
+  step "Administrators can't bypass that."
   printf '\n'
   if environment_exists; then note "It's there already; this puts any setting that changed back."; fi
   if confirm "Set up the $ENVIRONMENT environment like this?"; then
@@ -551,8 +548,8 @@ stage_password_manager() {
 
 stage_key_to_github() {
   stage "Put the key on GitHub"
-  say "The key goes into the $ENVIRONMENT environment's secret RELEASE_KEY, which only an"
-  say "approved release run can read. Its public half goes into the repository."
+  say "The key goes into the $ENVIRONMENT environment's secret RELEASE_KEY, which only a"
+  say "release run started on main can read. Its public half goes into the repository."
   if has_secret RELEASE_KEY; then
     [[ -n "$NEW_KEY" ]] || fail "RELEASE_KEY was put on GitHub while this ran, so it's left as it is. Delete the new item \"$KEY_ITEM\" in your password manager."
     warn "This replaces the RELEASE_KEY on GitHub."
@@ -740,8 +737,8 @@ stage_check_p12() {
 stage_certificate_to_github() {
   stage "Put it on GitHub"
   say "The .p12 and its password go into the $ENVIRONMENT environment's secrets MAC_CERTIFICATE"
-  say "and MAC_CERTIFICATE_PASSWORD, which only an approved release run can read. Then the"
-  say ".p12 is deleted."
+  say "and MAC_CERTIFICATE_PASSWORD, which only a release run started on main can read. Then"
+  say "the .p12 is deleted."
   printf '\n'
   confirm "Put the certificate on GitHub?" || fail "Nothing was put on GitHub; the .p12 is deleted."
   P12_BASE64=$(base64 -i "$P12" | tr -d '\n')

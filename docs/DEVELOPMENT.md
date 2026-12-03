@@ -193,11 +193,15 @@ then `python3 scripts/screenshots.py` draws them off screen with WebKit, on a Ma
 ## Release checklist
 
 Go through all of it for every release. Installed copies update themselves from the latest
-release, so a mistake reaches every copy. Merging a pull request doesn't release anything.
+release, so a mistake reaches every copy. A merge on GitHub's website releases nothing.
 
-**Who does what.** The maintainer only merges PRs (`VERSION` already says the next release's
-version) and approves the release run. Claude starts the run only when the maintainer says it's
-ready (one release for everything merged since the last), from a computer that has the
+**Who does what.** The maintainer only says when (decided 2026-12-03). Telling a chat to merge a
+PR ("merge PR 220") is the go-ahead to merge it and release (`VERSION` already says the next
+release's version); "release" is the go-ahead for what's merged already, such as a fix chat's PR
+it merged itself after its review, which releases nothing on its own; "merge, don't release" holds
+a PR for a later release. A PR that changes nothing in `Application Files/` merges without one.
+Claude does the rest: the notes (one release for everything merged since the last), the run, and
+checking what it published, from a computer that has the
 maintainer's `.git-denylist` (the Mac: the PC has none), because only there can the notes be
 checked for private words before they go to GitHub. GitHub's
 machines build, sign, check and publish both apps (`.github/workflows/release.yml`,
@@ -216,9 +220,9 @@ stop half-way (*If publishing stops half-way*).
    (`LSMinimumSystemVersion`), whatever macOS, Python and PyInstaller GitHub's Macs have, and each
    is built for the main program's processors; the Windows installer (`scripts/build-windows.sh`),
    with `release-key.pub` in it.
-3. **Sign**, after the **Approve**. This is the only job with the `release` environment, so it
-   waits until the maintainer approves it (GitHub emails them: the run → Review deployments →
-   Approve), and it's the only one whose steps get the secrets (*Release secrets*). It runs only
+3. **Sign**. This is the only job with the `release` environment, which only a run started on
+   `main` reaches (there's no Approve since 2026-12-03: ADR 0009), and the only one whose steps get
+   the secrets (*Release secrets*). It runs only
    the repository's own scripts, Apple's tools and OpenSSL:
    - `scripts/sign-mac.sh`: the certificate into a temporary keychain, the app signed as
      `build.sh` signs, then checked with the requirement installed copies use (team
@@ -227,8 +231,6 @@ stop half-way (*If publishing stops half-way*).
      known to be `release-key.pub`; the `.sig` then passes the app's own check.
    - The keychain and the key are deleted before the job ends (two `always()` steps too). The log
      shows the certificate's team, fingerprint and end date, never its owner's name.
-   - The tests and builds must pass within 7 days of the Approve being asked for: the builds wait
-     for Sign that long (otherwise start again).
 4. **The disk image** (macOS), made without Finder (`scripts/make-dmg.py`, with dmgbuild): the
    app and Applications with the arrow, on the background, with the app's icon as the disk's, in
    the window 1.4.3 had. `hdiutil verify`, then `make-dmg.py --check` reads it back: the window,
@@ -248,7 +250,7 @@ stop half-way (*If publishing stops half-way*).
    back to a draft and the run fails. Then the previous release becomes a draft.
 
 **A dry run** does all of it but publish. Started on `main` (`-f dry_run=true`) it signs with the
-real secrets, after the Approve, which proves them without releasing, and like a release it needs
+real secrets, which proves them without releasing, and like a release it needs
 a `VERSION` newer than the latest release. Anywhere else it signs with throwaway identities made in
 the run, through the same scripts and the same steps as the real ones, and never reaches the
 `release` environment. Only these differ: nobody trusts the self-signed certificate, so it isn't a
@@ -259,7 +261,7 @@ so the update checks have something newer to check. A dry run's files are in the
 7 days.
 
 **Before the first real release**, once `VERSION` is raised in `main`, Claude runs
-`gh workflow run release.yml --ref main -f dry_run=true` and the maintainer approves it. Throwaway
+`gh workflow run release.yml --ref main -f dry_run=true`. Throwaway
 identities can't prove what only the real secrets go through: the certificate's chain to Apple
 (the intermediate on GitHub's Mac), the real certificate's subject as macOS's LibreSSL prints it,
 its validity in the keychain, and `RELEASE_KEY` matching `release-key.pub`.
@@ -301,9 +303,10 @@ gh workflow run release.yml --repo DigitalN/I-Need-A-Budget --ref main -F notes=
 gh run watch --repo DigitalN/I-Need-A-Budget "$(gh run list --repo DigitalN/I-Need-A-Budget --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
 ```
 
-`-F notes=@NOTES.md` reads the file (in PowerShell, quote it: `-F "notes=@NOTES.md"`). The run
-stops at Sign until the maintainer approves it: tell them it's waiting. To try it first:
-`gh workflow run release.yml --ref main -f dry_run=true`. A run waiting for the Approve can be
+`-F notes=@NOTES.md` reads the file (in PowerShell, quote it: `-F "notes=@NOTES.md"`). Nothing
+stops it for the maintainer: once it's published, check the release (only `v<version>` is the
+latest, with exactly its three files) and tell them. To try it first:
+`gh workflow run release.yml --ref main -f dry_run=true`. Until Publish starts, a run can be
 cancelled (`gh run cancel <id>`), and nothing is published.
 
 If a job before Publish fails, nothing was published: fix it in a pull request, merge it, and
@@ -312,7 +315,7 @@ start again.
 ### If publishing stops half-way
 
 Publish says what it did and what's left. Re-run just that job, which keeps the run's checked files
-for 7 days and needs no second Approve:
+for 7 days:
 
 ```bash
 gh run rerun <run id> --repo DigitalN/I-Need-A-Budget --failed
@@ -377,7 +380,7 @@ repository or passes one on a command line, so Claude never sees one.
 
 | Name | What it is | Format |
 |---|---|---|
-| Environment `release` | Holds the secrets. A run reaches them only after the maintainer's Approve | Required reviewer DigitalN; self-reviews allowed, because Claude starts runs with the maintainer's own `gh` login; administrators can't bypass it; deploys from `main` only |
+| Environment `release` | Holds the secrets. Only a run started on `main` reaches them | No required reviewer (the maintainer's Approve was dropped on 2026-12-03, ADR 0009); administrators can't bypass it; deploys from `main` only |
 | `RELEASE_KEY` | Our Ed25519 release key, which signs the Windows installer | The raw 32-byte private key (RFC 8032's seed), base64, one line of 44 characters |
 | `Application Files/release-key.pub` | Its public half. It's built into the app, and Windows copies check updates with it. Not secret, so it's in the repository | The raw 32-byte public key, base64, one line |
 | `MAC_CERTIFICATE` | The Apple Development identity (certificate and private key, team `XT4LT7MS6Y`) | Keychain Access's `.p12` export, base64, one line |
