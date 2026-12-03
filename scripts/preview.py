@@ -51,7 +51,8 @@ SHIM = ("<script>(() => {"
         "window.pywebview = {api: {"
         "call: (name, args) => post('/api', {name, args}),"
         "log_error: m => console.error(m),"
-        "choose_folder: start => post('/choose-folder', {start}),"
+        "choose_folder: start => post('/choose-folder', {start}).then(r => r && r.error "
+        "? (window.toast && toast(r.error, {error: true}), null) : r),"
         "look_before_quit: () => post('/look-before-quit'),"
         "quit: () => post('/quit').then(() => { document.body.innerHTML = "
         "'<p style=\"padding:40px\">Quit. Start the preview again to open the app again.</p>'; }),"
@@ -59,6 +60,14 @@ SHIM = ("<script>(() => {"
         # main.py's events (window.appEvent), asked for every second
         "const events = setInterval(() => fetch('/events').then(r => r.json()).then(list => list.forEach(([n, p]) => "
         "window.appEvent && window.appEvent(n, p))).catch(() => clearInterval(events)), 1000);"
+        # main.py's _on_drop: files dropped on the page are sent to the preview, which imports them
+        "document.addEventListener('dragover', e => e.preventDefault());"
+        "document.addEventListener('drop', async e => { e.preventDefault();"
+        "const files = await Promise.all([...e.dataTransfer.files].map(async f => {"
+        "const bytes = new Uint8Array(await f.arrayBuffer()); let text = '';"
+        "for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));"
+        "return {name: f.name, data: btoa(text)}; }));"
+        "if (files.length) post('/drop', {files}); });"
         "})();</script>\n")
 
 
@@ -79,6 +88,54 @@ def prepare(data):
                  "Set downloads_dir in the preview's settings.json to a folder of copies.")
     downloads.mkdir(parents=True, exist_ok=True)
     return settings
+
+
+def mac_choose(kind, start=None):
+    """A Mac's own chooser for the preview, which has no window to open one from (osascript): `kind` "files" (several,
+    for Choose files…; a list) or "folder" (one; a path). Nothing chosen: [] or None."""
+    place = Path(str(start)) if start else Path.home()
+    while not place.is_dir() and place.parent != place:
+        place = place.parent
+    where = str(place).replace("\\", "\\\\").replace('"', '\\"')
+    if kind == "files":
+        script = (f'set chosen to choose file with prompt "Choose files" default location (POSIX file "{where}") '
+                  'with multiple selections allowed\nset out to ""\nrepeat with f in chosen\n'
+                  'set out to out & POSIX path of f & linefeed\nend repeat\nreturn out')
+    else:
+        script = f'POSIX path of (choose folder with prompt "Choose a folder" default location (POSIX file "{where}"))'
+    try:
+        run = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=900)
+    except (OSError, subprocess.TimeoutExpired):
+        run = None
+    if run is None or run.returncode != 0:  # cancelled
+        return [] if kind == "files" else None
+    found = [line for line in run.stdout.splitlines() if line.strip()]
+    return found if kind == "files" else (found[0].rstrip("/") if found else None)
+
+
+def open_folder(path, platform):
+    """The folder in Finder (`open`), or in File Explorer on a real Windows machine; pretending to be Windows
+    elsewhere (`--platform windows`), only the log says it."""
+    print(f"Open: {path}", flush=True)
+    if platform == "windows" and sys.platform == "win32":
+        os.startfile(str(path))
+    elif platform == "mac" and sys.platform == "darwin":
+        subprocess.run(["open", str(path)], check=True)
+    return True
+
+
+def trash(data, path):
+    """The preview's Trash: `<data>/Trash`, never the computer's."""
+    import shutil
+
+    bin_ = data / "Trash"
+    bin_.mkdir(exist_ok=True)
+    target, n = bin_ / Path(path).name, 1
+    while target.exists():
+        n += 1
+        target = bin_ / f"{Path(path).name} {n}"
+    shutil.move(str(path), str(target))
+    print(f"Trash: {path}", flush=True)
 
 
 def main():
@@ -112,6 +169,11 @@ def main():
                              "suggested_folder": str(data.with_name(f"{data.name} budget folder"))},
         "open_license": lambda: subprocess.run(["open", "-t", str(ROOT / "LICENSE")], check=True) and True,
         "sync_folders": budget_folder.made_up_sync_folders,  # never this computer's own
+        "open_folder": lambda path: open_folder(path, args.platform),
+        "trash": lambda path: trash(data, path),  # a Trash of its own, inside the preview's folder
+        # Choose files…: Finder's own on a Mac; elsewhere there's no hook, and the page says it only works in the app
+        **({"choose_files": lambda: mac_choose("files", settings.downloads_dir())} if sys.platform == "darwin" else {}),
+        "copy_text": computer.this().copy_text,
     })
     service.budget_folder_look(at_launch=True)  # as main.py does, before anything else
     service.read_imported_files()  # as the app does at launch, after an upgrade (issue #148)
@@ -134,15 +196,37 @@ def main():
                 events.append(["budget_folder", state])
             time.sleep(WATCH_EVERY)
 
-    def chosen():
+    def chosen(start=None):
+        """The folder dialog: the folder named on the first line of `<data>/choose-folder.txt` (for a session that
+        can't click a dialog), else Finder's own on a Mac (mac_choose), else the page says it only works in the app."""
         try:
             lines = (data / "choose-folder.txt").read_text(encoding="utf-8").splitlines()
         except OSError:
             lines = []
-        if not lines or not lines[0].strip():
-            print(f"Choose… chose nothing: put a folder on the first line of {data / 'choose-folder.txt'}", flush=True)
-            return None
-        return lines[0].strip()
+        if lines and lines[0].strip():
+            return lines[0].strip()
+        if sys.platform == "darwin":
+            return mac_choose("folder", start)
+        return {"error": "That only works in the app, not in the preview."}
+
+    def dropped(files):
+        """As main.py's _on_drop: the dropped files are imported (saved first in a folder of the preview's own,
+        as the browser doesn't say where they are), and the page hears it as the `imported` event."""
+        import base64
+
+        folder = data / "dropped" / time.strftime("%Y-%m-%d %H%M%S")
+        folder.mkdir(parents=True, exist_ok=True)
+        paths = []
+        for f in files:
+            path = folder / Path(str(f.get("name") or "file")).name
+            path.write_bytes(base64.b64decode(f.get("data") or ""))
+            paths.append(str(path))
+        outcome = service.dispatch("import_files", [paths])
+        result = outcome.get("result") or {"error": outcome.get("error")}
+        if outcome.get("ok") and "step" in outcome:
+            result = {**result, "step": outcome["step"]}
+        events.append(["imported", result])
+        return True
 
     def quit_now(server):
         watching.clear()
@@ -177,11 +261,13 @@ def main():
             if self.path == "/api":
                 result = service.dispatch(str(request.get("name")), request.get("args"))
             elif self.path == "/choose-folder":
-                result = chosen()
+                result = chosen(request.get("start"))
             elif self.path == "/look-before-quit":
                 result = service.budget_folder_look(now=True)
             elif self.path == "/quit":
                 result = quit_now(self.server)
+            elif self.path == "/drop":
+                result = dropped(request.get("files") or [])
             else:
                 return self._send(404, "Not found", "text/plain")
             self._send(200, json.dumps(result), "application/json")

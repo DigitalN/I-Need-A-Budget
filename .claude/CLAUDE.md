@@ -113,7 +113,11 @@ All in `Application Files/`:
   Dark mode and theme; whether it can draw the page (`can_draw_the_page`: Windows without WebView2
   says so and stops); `when_asked_to_quit(should_quit, called_off)` (⌘Q, the Dock, logging out;
   `called_off` when Windows doesn't log off after all), `quit`,
-  `bring_forward`, `on_main_thread`; opening a folder, file or web page; where the app is
+  `bring_forward`, `on_main_thread`; opening a folder, file or web page; `trash` (Set up with AI into
+  the Trash: `NSFileManager trashItemAtURL` on a Mac, the shell's `SHFileOperationW` with
+  `FOF_ALLOWUNDO` on Windows, never a dialog and never a delete for good: a drive with no Recycle
+  Bin, `SHQueryRecycleBinW`, is refused; OSError when it can't); `copy_text` (NSPasteboard, Windows'
+  CF_UNICODETEXT: Copy's last resort, after the page's own copy and the Clipboard API); where the app is
   installed, moving it there and relaunching; the update token's keeper, `curl`, `gh`, and the
   update's steps (`why_updates_off`, `folder_for_update`, `take_update`: on a Mac the disk image
   and codesign, `swap_in`). `computer_mac.py` is the only file using AppKit, Foundation, objc,
@@ -142,7 +146,7 @@ All in `Application Files/`:
   when it made none, and its toast then has no Undo; a read has no `step`) or
   `{"ok": false, "error": "…"}`. Raise `UserError` (`errors.py`) for messages the user should see, in service.py, ledger.py and inbox.py alike; any other exception is logged with its traceback and shown as "Something went wrong (…). Details are in the log." Months and dates from the page are checked on the way in.
   Every request shares the budget (`turns`, budget_folder.py's `Turns`) but the budget folder's
-  (`FOLDER_REQUESTS`) and the file dialog's (`CHOOSING_REQUESTS`: Choose… and Learn from Actual,
+  (`FOLDER_REQUESTS`) and the file dialog's (`CHOOSING_REQUESTS`: Choose… and Learn from YNAB or Actual Budget,
   which take their turn once the dialog is closed; see Key rules).
   The preview and most tests drive this same class.
 - `db.py`: schema, upgrades, the shared connection behind a lock, **undo** (triggers record
@@ -225,8 +229,19 @@ All in `Application Files/`:
   tests in `test_backups.py` cover it.
 - `importer.py`: detects and parses OFX/QFX/QBO from any bank, Tangerine card and bank
   CSVs, RBC's CSV (every account in one file, so a file has `parts`), CSVs set up once
-  (`csvlayout.py`), and Actual Budget's export (learnt from, never imported as
-  transactions). Account matching and fingerprint dedup; it only adds rows, whose ids then
+  (`csvlayout.py`), and an old budgeting app's export (`LEARNT_FORMATS`, learnt from, never
+  imported as transactions, never moved into Imported Files: Actual's CSV, whose Notes are the
+  bank's text only when SimpleFIN wrote them (a reward rate in front, or a province's code after
+  the town: `_actual_description`; tags and notes of the person's own teach the payee's name),
+  Actual's export zip, whose `db.sqlite` is copied out and opened read-only (the bank's text is
+  `imported_description`, else the payee, never the notes), and YNAB's `… - Register.csv`, in its
+  zip or loose, or the All Accounts export with the same columns; YNAB's `Plan.csv`, zipped or
+  loose, is its plan, read first). The plan of each becomes a `setup_file.Setup` in
+  `old_budgets.py`. `learn_from_export`
+  makes the categories an export names, in their groups (Ready to Assign and income categories are
+  the app's Income; card payments and transfers are skipped), until the budget has a category of
+  yours; after that it teaches only categories the budget has, by name and old names (decided on
+  #212). Account matching and fingerprint dedup; it only adds rows, whose ids then
   arrive in the inbox (`Inbox.arrive`), and notes every transaction each file has
   (`import_rows`, for Remove import). Its docstring has the rules.
 - `csvlayout.py`: pure. Any bank's CSV: spots a table of dates and amounts (skipping a
@@ -292,10 +307,46 @@ All in `Application Files/`:
   a backup carries them, and changing one is a change for `backups.changed`). Figures reads
   them from there (`budget_settings`). Changing Overspending in Settings is no undo step and
   leaves ⌘Z as it is (`keep_undo`). An update never changes a setting a copy uses (Key rules).
-- `util.py`: money in cents, months and dates.
+- `util.py`: money in cents (and `MAX_CENTS`, the most any amount may be), months and dates.
+- `old_budgets.py`: the plan in YNAB's `Plan.csv` (its groups, categories and months; no
+  targets, no notes) and Actual's `db.sqlite` (groups, categories, `zero_budgets`' Assigned,
+  Spent, Available with the `carryover` rule, Budgeted from `#template` lines, notes; a tracking
+  budget gives Budgeted only), each as a `setup_file.Setup`: hidden, income, card payment and
+  the old apps' own groups left out, a name two groups share numbered. Actual's schema is its
+  own: when Actual changes it, this changes too. `scripts/tests/test_old_budgets.py`.
+- `setup_file.py`: pure. The setup file an AI assistant writes in `Set up with AI` (issue #212,
+  [ADR 0010](../docs/adr/0010-an-ai-assistant-sets-up-a-budget-through-a-setup-file.md)): `read`
+  keeps every rule of `Instructions for your AI assistant.md`'s last section, The setup file
+  (shipped beside index.html: the spec's `datas`), and returns every problem at once, each naming
+  where it is (`Groceries, 2026-12: "spent" isn't whole cents`); `NotWritten` for a file that
+  isn't JSON (yet). Names the app keeps for itself (`RESERVED_GROUPS`, `RESERVED_CATEGORIES`) are
+  refused saying why; `Interest & Fees` becomes the app's own. A change to the format raises
+  `VERSION`. Service.py's side: `setup_with_ai` (Yes: makes the folder, writes the instructions
+  with `{{FOLDER}}` and `{{TODAY}}` filled in), `look_for_setup_file` (the page's look every
+  few seconds while it waits, and at a launch during setup; a file that isn't JSON waits one more
+  look, until it's unchanged; a good one goes in as one big step, `_bring_over`, and the folder to
+  the Trash), `skip_setup_with_ai`, `open_setup_folder`, and at Start budgeting
+  `_assign_brought_over`, from the figures kept in meta `brought_over`, and the Trash tried once
+  more for a folder left behind. The Trash runs on a thread of its own, outside the budget's turn
+  (`_trash_setup_folder`: the folder isn't the budget, and a log-off's save waits for the turn).
+  `scripts/tests/test_setup_with_ai.py` puts the shipped instructions' example through `read`.
 - `index.html`: the whole interface, vanilla JS, no external resources. Pages: Dashboard
   (where it opens), Budget, Inbox, Transactions, Accounts, Subscriptions, Settings, plus
-  first-run onboarding.
+  first-run onboarding (its unnumbered screens are `ob.ai`: "Coming from another budgeting app?" ('ask'),
+  "Bring your budget over from YNAB or Actual Budget" ('export': a radio per export, Bring it over waits for a
+  pick, Back to the question, Use an AI assistant for YNAB's targets) and the AI assistant's Bring your budget
+  over ('wait')). Bring your budget over has
+  Back (to the question, the folder to the Trash as with Skip), and so has 1. Files (bank files only): once
+  something has come over it asks "Start over?" first (`service.start_over`, one big step: every category in your groups goes, with
+  its amounts, the kept months and what YNAB's and Actual's exports taught; the app's own categories stay, Interest
+  & Fees back where the app keeps it; what the app had filed in a removed category waits in the inbox again). A
+  loose YNAB Plan.csv and Register.csv are one row (`_one_row_per_export`); a file dropped on 1. Files redraws
+  it, and an export dropped on the question, the export screen or the AI screen is Bring it over (on to 1. Files,
+  the AI folder to the Trash). `start_over` refuses when nothing has come over, and any undo while setting up draws
+  the step again from what's true (`redrawAfterUndo`: undoing Start over lands on 1. Files). In the preview, Choose
+  files… and the folder Choose… buttons open a Mac's own chooser through osascript (`mac_choose`), and elsewhere say
+  they only work in the app. The steps bar's dots go back to a step already reached, never ahead: each step's Continue
+  does work. The preview takes drops too: its script uploads them and it imports them as main.py's `_on_drop`).
 
 ## Key rules
 
@@ -501,7 +552,43 @@ All in `Application Files/`:
   them; on a Mac that never ran an older version, This month and 3. Settings it doesn't know (a
   later version's) are kept as they are. Never change `RAN_ON` or `BUDGET_RAN_ON`; a new setting
   goes into `RAN_ON` with the value that keeps what copies did before it existed.
-- **Learning only uses `status = 'done'` transactions** (plus Actual examples). Rows waiting
+- **A budget comes over from another app two ways**
+  ([ADR 0010](../docs/adr/0010-an-ai-assistant-sets-up-a-budget-through-a-setup-file.md), issue #212):
+  YNAB's and Actual's exports, read by the app itself (`old_budgets.py` for the plan, importer.py
+  for the transactions), and anything else, or YNAB's targets, through an AI assistant's setup file,
+  never the budget itself. Setup asks "Coming from another budgeting app?" (three rows: YNAB or
+  Actual Budget, which leads to 1. Files with a notice; Another app or a spreadsheet, the assistant;
+  No, start from scratch), only while setting up, once a new budget is started in its folder (not
+  after Open my budget), and at every launch until setup's finished, unless categories have come
+  over (meta `brought_over`, from either way). **The one rule** (`service._bringing`, "yes", "ask" or
+  "no"): while setting up, an export (or a setup file) brings its categories and amounts when the
+  budget has no category of yours; with categories of yours (the starter set, ones you made, an
+  earlier import's) it asks first, "Use YNAB's categories?" ("Use your setup file's categories?"):
+  Use them replaces yours (Start over's removal, `_remove_yours`, then the bring-over, one big step
+  "Bring over from YNAB", undo text "YNAB's categories are deleted, and yours come back."); Keep mine
+  only teaches payees (a setup file is set aside: its folder to the Trash). `import_files` answers
+  `ask_replace` and imports nothing until it's called again with `replace`; `look_for_setup_file`
+  answers state "replace". An export from the app categories already came over from (`brought_over`'s
+  `from`, by name in any case; "Actual" is Actual Budget) only teaches, never asking: "Learnt 12 payees
+  from YNAB" (payees, each once). After setting up an export only teaches, never asking. What a step
+  did is a notice on the screen it lands on, and a toast too only when it has Undo (`saidWithUndo`). An export with a plan goes in with its payee learning as one big step
+  (`_bring_exports`); without one (YNAB's All Accounts export, Actual's CSV) it makes the categories
+  its transactions name under the same rule. The assistant gets only `Set up with AI` in the budget
+  folder; budget_folder.py never looks inside it (it reads only `*.inab` at the top, and moves only
+  `Backups/` and `Imported Files/`). A plan, from a file or an export, goes in as one big step
+  ("Undo Bring over from YNAB? The categories brought over from YNAB are deleted."): its groups and
+  categories in its order, after groups of yours and before the cards', each one's Budgeted and
+  note; a group or category of yours with the same name is the one used (a category moves into the
+  file's group, shown); a name of the app's own (a card's payment category, a category in Income, a
+  group of the app's) is a setup file's problem, and an export steps around it. Its months'
+  Assigned, Spent and Available wait in meta `brought_over` until Start budgeting: with the budget
+  start S, F is the first month that's S or later; F gets what each category carried in
+  (Available − Assigned − Spent, a negative counting as $0.00) plus its Assigned, each later month
+  its own Assigned, future months included; S up to F gets nothing (Catch up fills them). That
+  write clears ⌘Z (issue #42's class: undoing Bring over would delete categories with money in
+  them). Once setup's finished, or categories have come over, a setup file is ignored.
+- **Learning only uses `status = 'done'` transactions** (plus examples from YNAB's and Actual's
+  exports). Rows waiting
   in the inbox never teach the app anything, and count in no category: no tentative
   category, Spent/Usual/the budget only count `status = 'done'`
   ([ADR 0002](../docs/adr/0002-inbox-items-count-in-no-category.md)). The inbox's "Accept
@@ -661,9 +748,9 @@ late with only recent transactions counts as new (the accepted cost).
   set by the PRs themselves, so merging is all the maintainer does. The first PR after a
   release raises it (1.0.1 → 1.0.2 by default, 1.0.x → 1.1.0 only for a change big enough
   to deserve it); the PRs after it leave it alone until that version is released, so PRs
-  made side by side don't clash on it. It's 1.5.0 until 1.5.0 is released: 1.4.3 came out on
-  2026-11-18, and 1.5.0's pieces went into `claude/cross-platform` without it, until #191 raised
-  it there (issue #181). Never leave the bump for a separate PR after the merge.
+  made side by side don't clash on it. It's 1.6.0 until 1.6.0 is released: 1.5.0 is out, and
+  #212 (setting up with an AI assistant) raised it to 1.6.0, big enough for a minor version.
+  Never leave the bump for a separate PR after the merge.
 - **A release happens only when the maintainer says it's ready** (their rule since
   2026-11-09, as bugs kept turning up). A merge, a finished list or every session being
   done is never the go-ahead. Then Claude starts the Release workflow
@@ -760,7 +847,8 @@ Don't undo these without asking:
 - Data in by **auto-import from Downloads**: recognised bank files are imported when
   they appear (or at launch) and moved into `Imported Files/`. Dropping files on the
   window also works (there's no Import files button: the maintainer removed it).
-  Actual exports are only learnt from, never moved.
+  YNAB's and Actual's exports are only learnt from, never moved, and only from onboarding's
+  1. Files, a drop or Settings' Learn from YNAB or Actual Budget: the watcher never looks inside a zip.
 - **A bank file for an account the app hasn't seen asks** "a new account, or one you
   have?" (a replaced card has a new number) once the budget is set up and there's an
   open account of the same sort (card or bank) it could be. Dropped files ask straight
@@ -1027,7 +1115,7 @@ Don't undo these without asking:
   #153). Only cash overspending; card overspending is debt on the card whichever is chosen.
   Showing what This month covered as Assigned was offered and declined (2026-11-12).
 - **Settings is kept short** (the maintainer's mock-up): Appearance, Import from
-  Downloads, Overspending, Learn from Actual; updates, Release notes,
+  Downloads, Overspending, Learn from YNAB or Actual Budget; updates, Release notes,
   Check now (GitHub access only when needed); the budget folder (Open, Move…, issue #189);
   Open buttons for the data, imported
   files and log folders; the license line under them. Budget start, the Usual ("needs")

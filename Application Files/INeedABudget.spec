@@ -30,7 +30,8 @@ else:
     SYSTEMS = ['webview.platforms.winforms', 'webview.platforms.edgechromium', 'clr', 'computer_windows']
     OTHERS = ['webview.platforms.cocoa', 'computer_mac']
 
-datas = [('index.html', '.')]
+# The instructions Set up with AI gets for the person's AI assistant (issue #212), on both systems.
+datas = [('index.html', '.'), ('Instructions for your AI assistant.md', '.')]
 # Windows updates are checked with our release key's public half (ADR 0009, #188).
 RELEASE_KEY = os.path.join(SPECPATH, 'release-key.pub')
 if not MAC and os.path.exists(RELEASE_KEY):

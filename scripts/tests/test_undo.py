@@ -261,10 +261,13 @@ def _undo_script(body):
         r"let openPanel = null;$", r"async function redrawAfterUndo\(.*?^}$", r"async function drawPanelAgain\(.*?^}$")]
     fakes = """
 const out = { calls: [], asked: [], toasts: [], drawn: [] };
-let next = null, answer = false;
+let next = null, answer = false, scan = { files: [], brought_over: false };
+var ob = { step: 1, ai: null, files: { stale: true }, results: 'stale' };
+async function renderOnboarding() { out.drawn.push('onboarding step'); }
 async function call(name, args) {
   out.calls.push(args === undefined ? [name] : [name, args]);
   if (name === 'undo_step') return next;
+  if (name === 'scan_downloads') return scan;
   if (name === 'undo') return { undone: 'It' };
 }
 async function confirmBox(title, text, label) { out.asked.push([title, text, label]); return answer; }
@@ -415,7 +418,8 @@ shown['#ob-cats'] = { redraw: async () => out.drawn.push('onboarding list') };
 next = { step: 8, label: 'Hide category', big: false, undoes: '' };
 await doUndo();
 """))
-    assert got["calls"] == [["undo_step"], ["undo", {"step": 8}]] and got["drawn"] == ["onboarding list"]
+    assert got["calls"] == [["undo_step"], ["undo", {"step": 8}], ["scan_downloads"]]
+    assert got["drawn"] == ["onboarding list"]
 
 
 def test_a_toast_after_a_change_that_changed_nothing_has_no_undo_button():
@@ -437,3 +441,44 @@ def test_the_pop_overs_and_onboardings_list_can_be_drawn_again():
         assert f"again ? (await tryCall('{detail}'" in body and "if (!d) return;" in body, name
         assert "openPanel = { el: dr, close, open: " in body and "if (openPanel && openPanel.el === dr) openPanel = null;" in body, name
     assert "host.redraw = async () => { await loadCategories(); rerender(true); };" in PAGE
+
+
+
+def test_an_undo_on_one_files_draws_the_step_from_what_is_true_now():
+    """#212's validation: after an undo took back what came over, 1. Files still said so, and Back asked "Start
+    over?", which then removed your own categories."""
+    got = _run(_undo_script("""
+shown['#onboard'].hidden = false;
+ob.step = 0;
+next = { step: 8, label: 'Bring over from YNAB', big: false, undoes: '' };
+await doUndo();
+out.ob = { files: ob.files, results: ob.results, step: ob.step, ai: ob.ai };
+"""))
+    assert got["drawn"] == ["onboarding step"]
+    assert got["ob"] == {"files": {"files": [], "brought_over": False}, "results": None, "step": 0, "ai": None}
+
+
+def test_undoing_start_over_lands_on_one_files():
+    got = _run(_undo_script("""
+shown['#onboard'].hidden = false;
+ob.step = 0; ob.ai = 'ask'; scan = { files: [], brought_over: true };
+next = { step: 9, label: 'Start over', big: false, undoes: '' };
+await doUndo();
+out.ob = { step: ob.step, ai: ob.ai };
+"""))
+    assert got["ob"] == {"step": 0, "ai": None} and got["drawn"] == ["onboarding step"]
+
+
+def test_undoing_start_over_from_the_screen_after_the_question_lands_on_one_files():
+    """The visual pass of #212: Start over, then YNAB or Actual Budget (or the AI assistant), then the toast's Undo
+    left you on that screen, where a setup file is never read once something came over."""
+    for screen, calls in (("export", [["scan_downloads"]]), ("wait", [["scan_downloads"], ["skip_setup_with_ai"]])):
+        got = _run(_undo_script(f"""
+shown['#onboard'].hidden = false;
+ob.step = 0; ob.ai = '{screen}'; ob.aiLook = {{ state: 'waiting' }}; scan = {{ files: [], brought_over: true }};
+next = {{ step: 9, label: 'Start over', big: false, undoes: '' }};
+await doUndo();
+out.ob = {{ step: ob.step, ai: ob.ai, aiLook: ob.aiLook }};
+"""))
+        assert got["ob"] == {"step": 0, "ai": None, "aiLook": None} and got["drawn"] == ["onboarding step"]
+        assert got["calls"][2:] == calls, screen

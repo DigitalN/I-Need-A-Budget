@@ -66,8 +66,18 @@ stays until you remove it.
 _Avoid_: correction, reconciliation
 
 **Actual export**:
-A file exported from Actual Budget. The app learns categories from it but never imports
-its transactions.
+A file exported from Actual Budget: its whole budget (the zip from Settings → Export data), or
+its transactions (a CSV). While a new budget is set up and has no category of yours, the zip
+brings its category groups, categories, each month's amounts, Budgeted (from its goal
+templates) and notes over; a CSV makes the categories its transactions name. Either way the
+app learns from its transactions which payees go in which category; it never imports them.
+
+**YNAB export**:
+The files YNAB's Export Plan makes: its plan (`Plan.csv`) and its transactions
+(`Register.csv`). While a new budget is set up and has no category of yours, the plan brings
+its category groups, categories and each month's amounts over, but no Budgeted: YNAB doesn't
+export its targets (an AI assistant brings those). The app learns from the transactions which
+payees go in which category; it never imports them.
 
 **Duplicate account**:
 One real account that ended up as two accounts in the app. It's fixed by merging one
@@ -178,6 +188,13 @@ Everything kept in one budget folder: accounts, categories, payees and the money
 assigned. Any computer with the app can open it from there, one at a time. Starting over
 means starting a new budget. The Budget page shows its categories month by month.
 
+**Setup file**:
+What an AI assistant writes for a new budget while it's being set up, from the budgeting app
+or spreadsheet you used before (or YNAB, for its targets): your category groups and categories, each one's
+Budgeted, and what each month had Assigned, Spent and Available. The app makes the budget's
+categories from it, then throws it away. The assistant never touches the budget itself.
+_Avoid_: import (that's a file's from a bank), migration
+
 **Budget folder**:
 The folder you choose for your budget, on any computer. Whatever syncs or backs up that
 folder (OneDrive, Google Drive, iCloud Drive, Dropbox, a drive of your own) takes the budget to
@@ -277,7 +294,7 @@ _Avoid_: To be budgeted, unassigned
 
 **Assigned**:
 Money given to a category for one month, taken from Ready to assign.
-_Avoid_: allocated, funded
+_Avoid_: allocated, funded, budgeted (Actual Budget's word for it)
 
 **Available**:
 What's in a category now: what came in from last month, plus Assigned, less what was
@@ -289,7 +306,7 @@ What a category's transactions came to in a month, refunds and reimbursements in
 **Budgeted**:
 What you plan a category to cost each month. A plan, not money: nothing moves until
 it's assigned.
-_Avoid_: Each month, monthly amount, target, goal
+_Avoid_: Each month, monthly amount, target (YNAB's word for it), goal (Actual Budget's)
 
 **Usual**:
 What a category actually spent on average in the 3, 6 or 12 whole months before a month,

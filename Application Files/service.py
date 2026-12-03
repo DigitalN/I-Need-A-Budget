@@ -10,11 +10,14 @@ Results are plain JSON-able values. Problems the user can fix raise UserError; t
 page shows its message.
 """
 
+import json
 import logging
 import math
 import os
 import re
 import shutil
+import sys
+import threading
 from collections import Counter
 from contextlib import nullcontext
 from datetime import date, datetime
@@ -26,6 +29,7 @@ import csvlayout
 import figures
 import importer
 import ledger
+import setup_file
 import subscriptions
 import transfers
 from errors import UserError
@@ -33,7 +37,7 @@ from figures import Figures
 from inbox import Inbox
 from payees import ADJUSTMENT, TRANSFER_OR_BANK_ENTRY_HINTS, describe, transaction_hint
 from settings import BUDGET_DEFAULTS, DASHBOARD_MONTHS, budget_settings, move_into_budget, save_budget_settings
-from util import add_months, first_day, last_day, money, month_name, month_of, months_between, parse_date, today
+from util import MAX_CENTS, add_months, first_day, last_day, money, month_name, month_of, months_between, parse_date, today
 
 log = logging.getLogger("inab")
 
@@ -53,6 +57,11 @@ def exposed(fn):
     EXPOSED[fn.__name__] = fn
     return fn
 
+
+# Where the files shipped with the app are: the PyInstaller bundle when frozen, else this folder (main._app_files_dir).
+APP_FILES = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+# meta: a setup file's months' figures, kept from when it goes in until Start budgeting (issue #212).
+BROUGHT_OVER = "brought_over"
 
 # What a group made by hand starts with, to rename (numbered if it's taken).
 NEW_CATEGORY_NAME = "New Spending Category"
@@ -74,7 +83,6 @@ def _balance_sign(kind, cents, in_favour=False):
     return abs(cents) if in_favour else -abs(cents)
 
 
-MAX_CENTS = 100_000_000_000  # $1,000,000,000.00: the page refuses more too (parseMoney)
 
 
 def _amount(value, what="amount"):
@@ -162,6 +170,8 @@ class BudgetService:
         self._seen_files = {}             # Downloads watcher: path → (mtime, size) already looked at
         self._file_status = {}            # path → ((mtime, size), what it needs or None): see _needs()
         self._status_round = 0            # bumped whenever _file_status is cleared: a need worked out before isn't kept
+        self._setup_unread = None         # the setup file that wasn't JSON at the last look: (mtime, size)
+        self._trashing = None             # the thread moving Set up with AI to the Trash (_trash_setup_folder)
         self._told_refused = set()        # files in another currency the watcher has toasted about (sha256): once a session
         move_into_budget(db, settings)    # a budget from before 1.4.1: Overspending and Usual's months (issue #153)
 
@@ -285,8 +295,11 @@ class BudgetService:
         if needs:
             return {**item, "format": "csv", "needs_setup": needs, **self._csv_summary(path)}
         item.update(format=parsed.format)
-        if parsed.format == "actual":
-            item.update(rows=len(parsed.actual_rows), account_name="Actual Budget export",
+        if parsed.format in importer.LEARNT_FORMATS:
+            with self.db.read() as c:
+                brings, useful = self._export_brings(c, parsed)
+            item.update(rows=len(parsed.actual_rows), brings=brings, already_imported=not useful,
+                        account_name="YNAB export" if parsed.format == "ynab" else "Actual Budget export",
                         first_date=min((r["date"] for r in parsed.actual_rows), default=None),
                         last_date=max((r["date"] for r in parsed.actual_rows), default=None))
             return item
@@ -309,7 +322,7 @@ class BudgetService:
         whose account the app doesn't know yet, 'new_account' for any other bank file with
         an account the app should ask about (see _accounts_to_ask), 'balance_sign' for one with
         a card balance whose sign it should ask about (see _balance_questions), else None."""
-        if parsed.format == "actual":
+        if parsed.format in importer.LEARNT_FORMATS:
             return None
         if parsed.format != "csv":
             if self._accounts_to_ask(c, parsed):
@@ -378,39 +391,50 @@ class BudgetService:
         return {"rows": len(sniffed["rows"]) if sniffed else 0, "first_date": min(rows, default=None),
                 "last_date": max(rows, default=None)}
 
-    def _candidates(self, folder):
+    def _candidates(self, folder, exports=False):
+        """The files in `folder` that may be bank files, and with `exports` zips that may be an old budgeting app's
+        export (onboarding's list only: the watcher never looks inside a zip)."""
         folder = Path(folder)
         if not folder.is_dir():
             return []
+        suffixes = importer.SUPPORTED_SUFFIXES | (importer.EXPORT_SUFFIXES if exports else set())
         out = []
         for path in sorted(folder.iterdir()):
-            if path.suffix.lower() in importer.SUPPORTED_SUFFIXES and path.is_file() and not path.name.startswith("."):
+            if path.suffix.lower() in suffixes and path.is_file() and not path.name.startswith("."):
                 out.append(path)
         return out
 
     @exposed
     def scan_downloads(self):
-        """Bank files and Actual Budget exports sitting in Downloads (for first-run setup)."""
+        """Bank files, and YNAB's and Actual Budget's exports, sitting in Downloads (for first-run setup).
+        `brought_over`: categories have come over from an old app (an export or a setup file), so 1. Files has no
+        Back to "Coming from another budgeting app?", which isn't asked again."""
         found = []
-        for path in self._candidates(self.settings.downloads_dir()):
+        for path in self._candidates(self.settings.downloads_dir(), exports=True):
             item = self._describe_file(path)
             if item.get("format") or item.get("refused"):
                 found.append(item)
-        found.sort(key=lambda i: (bool(i.get("refused")), i["format"] == "actual", i.get("account_name") or "",
+        found = _one_row_per_export(found)
+        found.sort(key=lambda i: (bool(i.get("refused")), i["format"] in importer.LEARNT_FORMATS, i.get("account_name") or "",
                                   i.get("first_date") or ""))
-        return {"folder": str(self.settings.downloads_dir()), "files": found}
+        kept = self.db.get_meta(BROUGHT_OVER)
+        return {"folder": str(self.settings.downloads_dir()), "files": found, "brought_over": kept is not None,
+                "brought_from": (json.loads(kept).get("from") if kept else None)}
 
     @exposed
-    def import_files(self, paths, archive=True):
-        """Imports bank files and learns from Actual exports. Files from Downloads are
-        moved into the app's Imported Files folder afterwards."""
-        return self._import_files(paths, archive)
+    def import_files(self, paths, archive=True, replace=None):
+        """Imports bank files and learns from old apps' exports. Files from Downloads are moved into the app's
+        Imported Files folder afterwards. `replace`: the answer to "Use YNAB's categories?" (see _import_files)."""
+        return self._import_files(paths, archive, replace=replace)
 
-    def _import_files(self, paths, archive=True, chosen=None, answers=None, ignored=()):
+    def _import_files(self, paths, archive=True, chosen=None, answers=None, ignored=(), replace=None):
         """`chosen`: {path: {part index: account id}} for accounts the person picked (a set-up CSV's
         goes into it whatever its rows: importer.parse). `answers`: {path: {part index: 'owed' or
         'favour'}} for card balances they said the sign of. `ignored`: files in Downloads you said
-        not to import (the watcher's), which have no say in the budget's currency."""
+        not to import (the watcher's), which have no say in the budget's currency. `replace`: when an old app's export
+        would bring categories over while setting up and the budget has categories of yours, True replaces yours with
+        it, False only teaches payees; None imports nothing and answers `ask_replace` ({'source', 'paths'}) for the
+        page to ask "Use YNAB's categories?" and import the same files again with the answer."""
         chosen = {str(Path(k)): v for k, v in (chosen or {}).items()}
         answers = {str(Path(k)): v for k, v in (answers or {}).items()}
         downloads = self.settings.downloads_dir().resolve()
@@ -435,9 +459,18 @@ class BudgetService:
             except Exception as e:  # one odd file must not stop the others
                 log.warning("Couldn't read %s: %s", path.name, e, exc_info=True)
                 errors.append({"filename": path.name, "error": "Couldn't read this file. Details are in the log."})
-        # Learn from Actual first, then bank files oldest first, so refunds and transfers
-        # find what they belong to.
-        parsed_files.sort(key=lambda pf: (pf[1].format != "actual", pf[1].first_date or ""))
+        # Old apps' exports first (a YNAB plan before its register), then bank files oldest first, so refunds and
+        # transfers find what they belong to.
+        parsed_files.sort(key=lambda pf: (pf[1].format not in importer.LEARNT_FORMATS, pf[1].kind != "ynab_plan",
+                                          pf[1].first_date or ""))
+        exports = [(path, parsed) for path, parsed in parsed_files if parsed.format in importer.LEARNT_FORMATS]
+        if exports and replace is None:
+            with self.db.read() as c:
+                asking = self._bringing(c, _export_source(exports)) == "ask"
+            if asking:  # nothing is imported until you say whether its categories replace yours
+                return {"results": [], "learnt": None, "errors": errors, "needs_setup": [], "skipped": [],
+                        "rechecked": 0, "counts": self.counts(),
+                        "ask_replace": {"source": _export_source(exports), "paths": [str(Path(p)) for p in paths]}}
         # The budget's currency (issue #76): until a file says one, the one most of these files' accounts say, set
         # straight away, whether or not those files then wait on a question (decided on #76's review: held back for
         # them, a file of the few could set it for good while they waited). Declining them later leaves it set.
@@ -462,24 +495,12 @@ class BudgetService:
             else:
                 needs_setup.append({"path": str(path), "filename": path.name, "needs": e.what})
         rechecked = 0
+        if exports:
+            learnt = self._bring_exports(exports, replace)
+            rechecked += learnt.pop("rechecked")
         for path, parsed in parsed_files:
             in_downloads = path.resolve().parent == downloads
-            if parsed.format == "actual":
-                # One undo step: its examples and categories go with it, and so does what the re-check
-                # then categorized with them.
-                with self.db.write("Learn from Actual") as c:
-                    outcome = importer.learn_from_actual(c, parsed)
-                    again = self._inbox(c).recheck()
-                    rechecked += again
-                    made = outcome["categories_created"]
-                    undoes = f"What the app learnt from {path.name} is forgotten."
-                    if made:
-                        undoes += (" The category it made is deleted." if len(made) == 1
-                                   else f" The {len(made)} categories it made are deleted.")
-                    if again:
-                        undoes += f" {_count(again, 'transaction')} it categorized {'goes' if again == 1 else 'go'} back to the Inbox."
-                    self.db.big_step(undoes)
-                learnt = {"filename": path.name, **outcome}
+            if parsed.format in importer.LEARNT_FORMATS:
                 continue
             if budget is None and str(path) in ignored and any(part.currency for part in parsed.parts):
                 continue  # a file you said not to import never decides the currency: it waits until another does
@@ -516,6 +537,88 @@ class BudgetService:
             rechecked += self.recheck()
         return {"results": results, "learnt": learnt, "errors": errors, "needs_setup": needs_setup,
                 "skipped": skipped, "rechecked": rechecked, "counts": self.counts()}
+
+    def _bringing(self, c, export=None):
+        """What an old app's export (or a setup file) does with its categories now (issue #212's one rule): "yes",
+        brings them, while setting up and the budget has no category of yours; "ask", while setting up with
+        categories of yours (the starter set, ones you made, an earlier import's): "Use YNAB's categories?" replaces
+        them or keeps them; "no" after setting up, when it only teaches payees. `export`: the app an export is from
+        ("YNAB", "Actual Budget"): once categories have come over from that same app (meta `brought_over`'s `from`,
+        an export's or a setup file's), its export only teaches, with no question (#212's validation). A setup file
+        passes none: it always asks, as it may carry YNAB's targets."""
+        onboarded = c.execute("SELECT value FROM meta WHERE key = 'onboarded'").fetchone()
+        if onboarded and onboarded["value"] == "1":
+            return "no"
+        if export:
+            kept = c.execute("SELECT value FROM meta WHERE key = ?", (BROUGHT_OVER,)).fetchone()
+            if kept and _same_app(json.loads(kept["value"]).get("from"), export):
+                return "no"
+        return "ask" if _has_yours(c) else "yes"
+
+    def _bring_exports(self, exports, replace=None):
+        """Old budgeting apps' exports, as one undo step, a big one: while the one rule allows (_bringing), the first
+        plan among them (YNAB's Plan.csv, Actual's db.sqlite) goes in as a setup file does (_bring_over, its figures
+        kept for Start budgeting); then every one's transactions teach payees, and without a plan make the categories
+        they name while the budget has none of yours. Never moved into Imported Files. Returns the import's
+        `learnt`, with `brought` (the toast's "Brought over …", or None) and `rechecked`. `replace` True: the
+        budget's categories of yours go first (_remove_yours), all in the same step; False: it only teaches."""
+        names = ", ".join(path.name for path, _ in exports)
+        source = _export_source(exports)
+        with self.db.read() as c:
+            state = self._bringing(c, source)
+        replacing = state == "ask" and bool(replace)
+        bringing = state == "yes" or replacing
+        setup = next((parsed.setup for _, parsed in exports if parsed.setup), None) if bringing else None
+        first = exports[0][1].format
+        label = f"Bring over from {source}" if setup or replacing else ("Learn from YNAB" if first == "ynab" else "Learn from Actual")
+        learnt = None
+        with self.db.write(label) as c:
+            if replacing:
+                self._remove_yours(c)
+            if setup:
+                self._bring_over(c, setup)
+            for path, parsed in exports:
+                outcome = importer.learn_from_export(c, parsed, make=bringing)
+                learnt = _add_learnt(learnt, {"filename": path.name, **outcome})
+            made = learnt["categories_created"]
+            if made and not c.execute("SELECT 1 FROM meta WHERE key = ?", (BROUGHT_OVER,)).fetchone():
+                # The question isn't asked again, and a setup file is ignored: categories came over.
+                c.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (BROUGHT_OVER, json.dumps(
+                    {"from": "YNAB" if first == "ynab" else "Actual Budget", "months": [], "categories": {}})))
+            again = self._inbox(c).recheck()
+            undoes = [f"The categories brought over from {setup.source} are deleted."] if setup else []
+            if replacing:
+                undoes = [f"{source}'s categories are deleted, and yours come back."]
+            if learnt["examples"] and not replacing:
+                undoes.append(f"What the app learnt from {names} is forgotten.")
+            if made and not replacing:
+                undoes.append("The category it made is deleted." if len(made) == 1
+                              else f"The {len(made)} categories it made are deleted.")
+            if again and not replacing:
+                undoes.append(f"{_count(again, 'transaction')} it categorized {'goes' if again == 1 else 'go'} back "
+                              f"to the Inbox.")
+            self.db.big_step(" ".join(undoes))
+        learnt["brought"] = setup_file.brought_over(setup) if setup else None
+        if setup:
+            log.info("%s (%s)", learnt["brought"], names)
+        learnt["rechecked"] = again
+        learnt["payees"] = len(learnt["payees"])  # "Learnt 12 payees from YNAB": each payee once, over every file
+        learnt["source"] = source
+        learnt["kept"] = state == "ask" and not replacing  # Keep mine: "Kept your categories · learnt …"
+        return learnt
+
+    def _export_brings(self, c, parsed):
+        """What an old app's export brings, for onboarding's list: (words, whether it brings anything)."""
+        source = parsed.setup.source if parsed.setup else ("YNAB" if parsed.format == "ynab" else "Actual Budget")
+        bringing, rows = self._bringing(c, source) != "no", bool(parsed.actual_rows)
+        if bringing and parsed.setup:
+            return ("Brings your categories, amounts and payees over" if rows
+                    else "Brings your categories and amounts over"), True
+        if bringing and rows:
+            return "Brings your categories and payees over", True
+        if rows:
+            return "Learns which payees go where", True
+        return "Your categories are in already", False
 
     def _import_one(self, path, parsed, archive, accounts=None, answers=None):
         """One bank file, in one change without a label: an import clears undo (db.write), and
@@ -712,7 +815,9 @@ class BudgetService:
         """The files chosen in the system's file dialog (main.py's choose_files hook; none in the preview), never
         while sharing the budget: only from CHOOSING_REQUESTS, which take their turn once it's closed."""
         chooser = self.hooks.get("choose_files")
-        return list(chooser() or []) if chooser else []
+        if chooser is None:
+            raise UserError("That only works in the app, not in the preview.")
+        return list(chooser() or [])
 
     # ── CSVs that need setting up ──
 
@@ -789,7 +894,7 @@ class BudgetService:
         path = Path(path)
         with self.db.read() as c:
             parsed = self._parse_fitting(c, path)[0]
-            if parsed.format in ("actual", "csv"):
+            if parsed.format in (*importer.LEARNT_FORMATS, "csv"):
                 raise UserError("That isn't a file the app asks this about.")
             accounts = [a for a in self._accounts(c) if not a["closed"]]
             asks_for_new = {q["index"] for q in importer.balance_questions(c, parsed)}
@@ -1163,8 +1268,13 @@ class BudgetService:
         current = self.current_month()
         earliest = month_of(first) if first else current
         suggested = max(month_of(d) for d in per_account) if per_account else current
+        kept = self.db.get_meta(BROUGHT_OVER)
+        kept = json.loads(kept) if kept else {}
+        # Step 4's "YNAB's Assigned amounts go in from December 2026 on.": the old budget's months with figures, for
+        # the first one at or after the start you pick (_assign_brought_over's F).
         return {"accounts": accounts, "months": months_between(earliest, current), "suggested_start": suggested,
-                "today": self.today()}
+                "today": self.today(), "current": current, "brought_from": kept.get("from"),
+                "brought_months": kept.get("months", [])}
 
     @exposed
     def use_starter_categories(self):
@@ -1194,6 +1304,8 @@ class BudgetService:
                              "WHERE g.role = 'normal' AND c.hidden = 0").fetchone():
                 raise UserError(NEED_A_CATEGORY)
         self._set_budget_start(start_month)
+        self._assign_brought_over(_month(start_month))
+        self._trash_setup_folder()  # once more: one the Trash refused, or the assistant wrote again after its file went in
         with self.db.write(keep_undo=True) as c:
             ledger.income_category(c)
             c.execute("INSERT INTO meta (key, value) VALUES ('last_onboarding_account', "
@@ -1224,6 +1336,310 @@ class BudgetService:
                 self.db.big_step(f"The budget starts in {month_name(old['value'])} again." if old and old["value"]
                                  else "The budget has no start month again.")
         return month
+
+    # ── setting up with an AI assistant (issue #212, docs/adr/0010) ──
+    # Yes on "Coming from YNAB or Actual Budget?" makes Set up with AI in the budget folder, with the shipped
+    # instructions. The assistant writes the setup file there; the page looks for it every few seconds while it waits,
+    # and at a launch during setup. A good file goes in as one step (_bring_over), its months' figures kept in meta
+    # until Start budgeting, and the folder goes to the Trash. Once setup's finished, or a file has gone in, a setup
+    # file is ignored.
+
+    def _setup_folder(self):
+        folder = self.folder.folder
+        return Path(folder) / setup_file.FOLDER_NAME if folder else None
+
+    def _setup_state(self, state, **more):
+        return {"state": state, "brought_over": self.db.get_meta(BROUGHT_OVER) is not None, **more}
+
+    @exposed
+    def setup_with_ai(self):
+        """Yes: makes Set up with AI in the budget folder (or uses it again) and writes the instructions into it,
+        {{FOLDER}} and {{TODAY}} filled in. Returns {'folder', 'prompt'}: what the page shows."""
+        if self.db.get_meta("onboarded") == "1":
+            raise UserError("Your budget is set up already: start a new budget to bring one over.")
+        folder = self._setup_folder()
+        if folder is None:
+            raise UserError("Choose where your budget lives first.")
+        try:
+            template = (APP_FILES / setup_file.INSTRUCTIONS_NAME).read_text(encoding="utf-8")
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / setup_file.INSTRUCTIONS_NAME).write_text(
+                setup_file.instructions(template, folder, self.today()), encoding="utf-8")
+        except OSError as e:
+            raise UserError(f"The {setup_file.FOLDER_NAME} folder can't be made: {e.strerror or e}.") from None
+        log.info("Made %s for an AI assistant", folder)
+        self._setup_unread = None
+        return {"folder": str(folder), "prompt": setup_file.prompt(folder)}
+
+    @exposed
+    def look_for_setup_file(self, replace=None):
+        """The page's look, every few seconds while it waits and once at a launch during setup. {'state', ...}:
+        'finished' (set up already: ignored), 'none' (no Set up with AI folder), 'waiting' (the folder, and no file
+        it can use yet: none, or JSON that may still be being written), 'problems' ('problems', 'copy': what Copy for
+        your assistant copies), or 'taken' ('message', its toast). `brought_over`: a setup file went in already
+        (the question isn't asked again, and another file is ignored). `file`: there's a setup file."""
+        if self.db.get_meta("onboarded") == "1":
+            return {"state": "finished", "brought_over": False}
+        folder = self._setup_folder()
+        if folder is None or not folder.is_dir():
+            return self._setup_state("none")
+        if self.db.get_meta(BROUGHT_OVER) is not None:
+            return self._setup_state("waiting", file=False)
+        path = folder / setup_file.FILE_NAME
+        try:
+            st = path.stat()
+            data = path.read_bytes()
+        except OSError:
+            self._setup_unread = None
+            return self._setup_state("waiting", file=False)
+        try:
+            setup, problems = setup_file.read(data)
+        except setup_file.NotWritten as e:
+            # It may still be being written: shown once it's the same at the next look.
+            signature = (st.st_mtime, st.st_size)
+            if self._setup_unread != signature:
+                self._setup_unread = signature
+                return self._setup_state("waiting", file=True)
+            problems, setup = [str(e)], None  # the same file still: its problem stays until it changes (no flicker)
+        else:
+            self._setup_unread = None
+        if setup is not None:
+            with self.db.read() as c:
+                problems = self._setup_problems(c, setup)
+        if problems:
+            return self._setup_state("problems", file=True, problems=problems,
+                                     copy=setup_file.for_the_assistant(problems))
+        with self.db.read() as c:
+            asking = self._bringing(c) == "ask"
+        if asking and replace is None:  # "Use your setup file's categories?": Keep mine is skip_setup_with_ai
+            # `signature`: which file this is, so the page asks once about it ("not now" until it changes)
+            return self._setup_state("replace", file=True, source=setup.source, signature=f"{st.st_mtime}:{st.st_size}")
+        with self.db.write(f"Bring over from {setup.source}") as c:
+            if asking:
+                self._remove_yours(c)
+            self._bring_over(c, setup)
+            if asking:
+                self._inbox(c).recheck()
+            self.db.big_step(f"{setup.source}'s categories are deleted, and yours come back." if asking
+                             else f"The categories brought over from {setup.source} are deleted.")
+        message = setup_file.brought_over(setup)
+        log.info("%s (%s)", message, setup_file.FILE_NAME)
+        self._trash_setup_folder()
+        return self._setup_state("taken", message=message)
+
+    @exposed
+    def skip_setup_with_ai(self):
+        """Skip on Bring your budget over: Set up with AI goes to the Trash."""
+        if self.db.get_meta("onboarded") != "1":
+            self._trash_setup_folder()
+        return True
+
+    @exposed
+    def open_setup_folder(self):
+        """The Open beside the folder: the computer's open-a-folder."""
+        folder = self._setup_folder()
+        opener = self.hooks.get("open_folder")
+        if folder is None or not folder.is_dir():
+            raise UserError(f"The {setup_file.FOLDER_NAME} folder isn't there any more.")
+        if opener is None:
+            raise UserError("That only works in the app, not in the preview.")
+        return opener(folder)
+
+    @exposed
+    def copy_text(self, text):
+        """Copy on Bring your budget over when the page's own copy didn't: the computer's clipboard."""
+        copier = self.hooks.get("copy_text")
+        if copier is None:
+            raise UserError("Couldn't copy it: select the text and copy it yourself.")
+        try:
+            copier(str(text))
+        except OSError as e:
+            log.warning("Couldn't copy to the clipboard: %s", e)
+            raise UserError("Couldn't copy it: select the text and copy it yourself.") from None
+        return True
+
+    @exposed
+    def start_over(self):
+        """1. Files' Back once something has come over from an old app (an export or a setup file), when you say Start
+        over: what came over is removed, as one big undo step, and setting up asks "Coming from another budgeting
+        app?" again. Every category in your groups goes (any added since too), with its Budgeted, note and Assigned,
+        and the groups left empty; the kept months (meta `brought_over`); and what YNAB's and Actual's exports taught.
+        The app's own categories stay: Income, card payment categories, and Interest & Fees, which goes back to where
+        the app keeps it. Transactions the app had filed in a removed category wait in the inbox again, the app's
+        way, and the re-check runs. Accounts, imports and bank files stay. Only while setting up."""
+        if self.db.get_meta("onboarded") == "1":
+            raise UserError("Your budget is set up already.")
+        kept = self.db.get_meta(BROUGHT_OVER)
+        if kept is None:  # the page asks only once something has come over: never your own categories alone
+            raise UserError("Nothing has come over from an old budget to start over from.")
+        source = json.loads(kept).get("from") or "your old budget"
+        with self.db.write("Start over") as c:
+            self._remove_yours(c)
+            self._inbox(c).recheck()
+            self.db.big_step(f"What came over from {source} comes back.")
+        log.info("Started over: what came over from %s is removed", source)
+        return True
+
+    def _remove_yours(self, c):
+        """Start over's removal, inside the caller's step: every category in your groups, with its Budgeted, note
+        and Assigned, and the groups left empty; the kept months (meta `brought_over`); what YNAB's and Actual's
+        exports taught. The app's own categories stay, Interest & Fees back where the app keeps it; what the app had
+        filed in a removed category waits in the inbox again."""
+        interest = c.execute("SELECT value FROM meta WHERE key = 'interest_category_id'").fetchone()
+        interest = int(interest["value"]) if interest else None
+        yours = [r["id"] for r in c.execute(
+            "SELECT c.id FROM categories c JOIN category_groups g ON g.id = c.group_id "
+            "WHERE g.role = 'normal' AND c.debt_account_id IS NULL")]
+        if interest in yours:  # the app's own: back where the app keeps it
+            yours.remove(interest)
+            group = ledger.debt_group(c)
+            c.execute("UPDATE categories SET group_id = ?, sort = (SELECT COALESCE(MAX(sort), 0) + 1 FROM "
+                      "categories WHERE group_id = ?) WHERE id = ?", (group, group, interest))
+        marks = ",".join("?" * len(yours))
+        filed = [r[0] for r in c.execute(
+            f"SELECT id FROM transactions WHERE category_id IN ({marks}) UNION "
+            f"SELECT transaction_id FROM splits WHERE category_id IN ({marks})", yours + yours)] if yours else []
+        c.execute("DELETE FROM examples WHERE source IN ('ynab', 'actual')")
+        if yours:
+            c.execute(f"DELETE FROM examples WHERE category_id IN ({marks})", yours)
+            c.execute(f"DELETE FROM budget WHERE category_id IN ({marks})", yours)
+            c.execute(f"UPDATE subscriptions SET category_id = NULL WHERE category_id IN ({marks})", yours)
+            c.execute(f"DELETE FROM splits WHERE category_id IN ({marks})", yours)
+            c.execute(f"UPDATE transactions SET category_id = NULL WHERE category_id IN ({marks})", yours)
+            c.execute(f"DELETE FROM categories WHERE id IN ({marks})", yours)
+        c.execute("DELETE FROM category_groups WHERE role = 'normal' AND id NOT IN "
+                  "(SELECT DISTINCT group_id FROM categories)")
+        c.execute("DELETE FROM meta WHERE key = ?", (BROUGHT_OVER,))
+        if filed:
+            self._inbox(c).ask_again(filed, "Its category was removed with what came over")
+
+    def _trash_setup_folder(self):
+        """Set up with AI into the Trash (the Recycle Bin on Windows): computer.py's, through main.py's `trash`
+        hook, on a thread of its own, outside the budget's turn (the folder isn't the budget): the system may take
+        its time, and nothing holding the budget waits on it (a log-off's backup and save wait for the requests under
+        way). When it can't, it's logged and the folder stays. Returns the thread, or None with no folder there."""
+        folder = self._setup_folder()
+        if folder is None or not folder.exists():
+            return None
+        self._trashing = threading.Thread(target=self._trash, args=(folder,), name="setup-folder-trash", daemon=True)
+        self._trashing.start()
+        return self._trashing
+
+    def _trash(self, folder):
+        try:
+            trash = self.hooks.get("trash")
+            if trash is None:
+                raise OSError("only the app moves things to the Trash")
+            trash(folder)
+            log.info("Moved %s to the Trash", folder)
+        except Exception as e:  # never stops setting up
+            log.warning("Couldn't move %s to the Trash: %s", folder, e)
+
+    def _setup_problems(self, c, setup):
+        """What in a good setup file this budget can't take: a name its own groups or categories have (a card's
+        payment category, a category in Income, a group of the app's renamed). Other names the budget has
+        already are the ones used (_bring_over)."""
+        problems = []
+        groups = {r["name"].casefold(): r["name"] for r in c.execute(
+            "SELECT name FROM category_groups WHERE role != 'normal'")}
+        for g in setup.groups:
+            if g.name.casefold() in groups:
+                problems.append(f'Category group {g.name}: this budget has a category group of the app\'s own called '
+                                f'"{groups[g.name.casefold()]}". Call the category group something else.')
+        interest = c.execute("SELECT value FROM meta WHERE key = 'interest_category_id'").fetchone()
+        interest = interest["value"] if interest else None
+        for r in c.execute("SELECT c.id, c.name, c.debt_account_id, g.role FROM categories c "
+                           "JOIN category_groups g ON g.id = c.group_id"):
+            cat = next((x for x in setup.categories if x.name.casefold() == r["name"].casefold()), None)
+            if cat is None or (r["role"] == "normal" and not r["debt_account_id"]) or str(r["id"]) == interest:
+                continue
+            problems.append(f'Leave out the category "{cat.name}": ' + (
+                "it's the payment category of a card in this budget, which the app makes from the card's bank file."
+                if r["debt_account_id"] else "this budget has it in Income."))
+        return problems
+
+    def _bring_over(self, c, setup):
+        """A good setup file in: its groups and categories in its order, after any groups of yours (before
+        the cards' group), each category's Budgeted and note; Interest & Fees becomes the app's own. A group
+        or category of yours with the same name (in any capitalization) is the one used: a category moves into
+        the file's group, shown, with the file's Budgeted and note. The months' figures are kept in meta
+        (BROUGHT_OVER) until Start budgeting (_assign_brought_over). Inside the step's write."""
+        order = [r["id"] for r in c.execute("SELECT id FROM category_groups WHERE role != 'income' ORDER BY sort, id")]
+        roles = {r["id"]: r["role"] for r in c.execute("SELECT id, role FROM category_groups")}
+        yours = [i for i, g in enumerate(order) if roles[g] == "normal"]
+        at = yours[-1] + 1 if yours else 0
+        groups = {r["name"].casefold(): r["id"] for r in c.execute(
+            "SELECT id, name FROM category_groups WHERE role = 'normal'")}
+        theirs = {r["name"].casefold() for r in c.execute("SELECT name FROM category_groups WHERE role != 'normal'")}
+        interest = c.execute("SELECT value FROM meta WHERE key = 'interest_category_id'").fetchone()
+        kept = {r["id"] for r in c.execute(  # the app's own, which an export's names step around (a setup file's are
+            "SELECT c.id FROM categories c JOIN category_groups g ON g.id = c.group_id "  # refused: _setup_problems)
+            "WHERE c.debt_account_id IS NOT NULL OR g.role != 'normal'")} - ({int(interest["value"])} if interest else set())
+        figures = {}
+        for g in setup.groups:
+            gid = groups.get(g.name.casefold())
+            if gid is None:
+                name, n = g.name, 1
+                while name.casefold() in theirs | set(groups):
+                    n += 1
+                    name = f"{g.name} {n}"
+                gid = c.execute("INSERT INTO category_groups (name, sort) VALUES (?, 0)", (name,)).lastrowid
+                groups[name.casefold()] = gid
+                order.insert(at, gid)
+                at += 1
+            ids = [r["id"] for r in c.execute("SELECT id FROM categories WHERE group_id = ? ORDER BY sort, id", (gid,))]
+            for cat in g.categories:
+                found = next((r["id"] for r in c.execute("SELECT id, name FROM categories")
+                              if r["name"].casefold() == cat.name.casefold()), None)
+                if found in kept:
+                    continue
+                if found is None:
+                    cid = c.execute("INSERT INTO categories (group_id, name, monthly_budget, note) VALUES (?, ?, ?, ?)",
+                                    (gid, cat.name, cat.budgeted, cat.note)).lastrowid
+                else:
+                    cid = found
+                    c.execute("UPDATE categories SET group_id = ?, hidden = 0, monthly_budget = ?, note = ? WHERE id = ?",
+                              (gid, cat.budgeted, cat.note, cid))
+                    if cid in ids:
+                        ids.remove(cid)
+                ids.append(cid)
+                if cat.interest:
+                    c.execute("INSERT INTO meta (key, value) VALUES ('interest_category_id', ?) "
+                              "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (str(cid),))
+                if cat.months:
+                    figures[str(cid)] = {m: list(v) for m, v in cat.months.items()}
+            for sort, i in enumerate(ids, start=1):
+                c.execute("UPDATE categories SET sort = ? WHERE id = ?", (sort, i))
+        for sort, gid in enumerate(order, start=1):
+            c.execute("UPDATE category_groups SET sort = ? WHERE id = ?", (sort, gid))
+        ledger.income_category(c)
+        c.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                  (BROUGHT_OVER, json.dumps({"from": setup.source, "months": setup.months, "categories": figures})))
+
+    def _assign_brought_over(self, start):
+        """Start budgeting with a setup file's figures kept (issue #212), once the budget's start S is chosen. F is
+        the first of the file's months that's S or later: each category's Assigned there is what it carried in
+        (Available − Assigned − Spent in F, a negative counting as $0.00) plus its Assigned; each later month of the
+        file gets its own Assigned, future months included. The months from S up to F get nothing (Catch up fills
+        them); with no month at S or later, nothing is assigned. The figures then leave meta. A write without a label:
+        it clears ⌘Z (issue #42: undoing the step that brought the categories over would delete them under what's
+        assigned to them now)."""
+        kept = self.db.get_meta(BROUGHT_OVER)
+        if kept is None:
+            return
+        kept = json.loads(kept)
+        months = [m for m in kept.get("months", []) if m >= start]
+        with self.db.write() as c:
+            existing = {r["id"] for r in c.execute("SELECT id FROM categories")}
+            for cid, figures in kept.get("categories", {}).items():
+                if int(cid) not in existing:
+                    continue  # deleted while setting up
+                for i, month in enumerate(months):
+                    assigned, spent, available = figures.get(month, (0, 0, 0))
+                    amount = assigned + (max(0, available - assigned - spent) if i == 0 else 0)
+                    if amount:
+                        self._set_assigned(c, month, int(cid), amount)
+            c.execute("DELETE FROM meta WHERE key = ?", (BROUGHT_OVER,))
 
     # ── categories ──
 
@@ -2474,13 +2890,53 @@ class BudgetService:
 
     @exposed
     def learn_actual_file(self):
-        """Settings' Learn from Actual: the files chosen in the system's file dialog are learnt from (a bank file
-        is imported), and left where they are."""
+        """Settings' Learn from YNAB or Actual Budget: the files chosen in the system's file dialog are learnt from
+        (a bank file is imported, or comes back in `needs_setup` for the page to ask about, as a dropped one does),
+        and left where they are."""
         paths = self._choose_files()
         if not paths:
             return None
         with self.turns.shared():
             return self.import_files(paths, archive=False)
+
+
+def _has_yours(c):
+    """Whether the budget has a category of yours: any in a group of yours (a card's payment category isn't)."""
+    return c.execute("SELECT 1 FROM categories c JOIN category_groups g ON g.id = c.group_id "
+                     "WHERE g.role = 'normal' AND c.debt_account_id IS NULL").fetchone() is not None
+
+
+def _export_source(exports):
+    """The old app an import's exports are from, as the person knows it: its plan's ("YNAB"), else its format's."""
+    setup = next((parsed.setup for _, parsed in exports if parsed.setup), None)
+    return setup.source if setup else ("YNAB" if exports[0][1].format == "ynab" else "Actual Budget")
+
+
+def _one_row_per_export(found):
+    """Onboarding's list, each file with `paths` (what importing its row imports): a loose YNAB Plan.csv and
+    Register.csv from one export (Safari unzipped it: the same "<plan> as of <date>" before " - Plan.csv" and
+    " - Register.csv") are one row, imported together, saying what the pair brings."""
+    pairs, out = {}, []
+    for item in found:
+        item["paths"] = [item["path"]]
+        m = re.fullmatch(r"(.+) - (plan|register)\.csv", item["filename"], re.I)
+        if item.get("format") == "ynab" and m:
+            key = m.group(1).casefold()
+            if key in pairs:
+                first = pairs[key]
+                first["paths"] += item["paths"]
+                first["filename"] = f"{m.group(1)} - Plan.csv, Register.csv"
+                useful = not (first.get("already_imported") and item.get("already_imported"))
+                bringing = any(i["brings"].startswith("Brings") for i in (first, item))
+                first["brings"] = ("Brings your categories, amounts and payees over" if bringing and any(
+                    "amounts" in i["brings"] for i in (first, item)) else item["brings"] if bringing
+                    else "Learns which payees go where")
+                first["already_imported"] = not useful
+                first["rows"] = first.get("rows", 0) + item.get("rows", 0)
+                continue
+            pairs[key] = item
+        out.append(item)
+    return out
 
 
 def _sha_or_none(path):
@@ -2496,6 +2952,24 @@ def _refused(path, e):
     file's toast says it, and one from Downloads waits in the Inbox."""
     log.info("%s not imported: %s", path.name, e)
     return {"filename": path.name, "error": str(e), "path": str(path), "currency": e.currency, "budget": e.budget}
+
+
+def _add_learnt(learnt, more):
+    """What an import learnt from old apps' exports, several adding up: one toast names them all."""
+    if learnt is None:
+        return more
+    return {"filename": f"{learnt['filename']}, {more['filename']}",
+            "categories_created": learnt["categories_created"] + more["categories_created"],
+            "payees": learnt["payees"] + [p for p in more["payees"] if p not in learnt["payees"]],
+            **{k: learnt[k] + more[k] for k in ("examples", "already_learnt", "skipped")}}
+
+
+def _same_app(came_from, export):
+    """Whether what came over (meta `brought_over`'s `from`) is from the app an export is ("YNAB", "Actual Budget"):
+    by name, trimmed, any case; YNAB's also as "You Need A Budget", Actual's as "Actual"."""
+    came = str(came_from or "").strip().casefold()
+    return came in {"YNAB": {"ynab", "you need a budget"}, "Actual Budget": {"actual budget", "actual"}}.get(
+        export, {export.casefold()})
 
 
 def _count(n, one, many=None):

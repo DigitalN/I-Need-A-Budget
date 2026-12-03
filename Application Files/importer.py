@@ -24,8 +24,15 @@ Formats (detected from the content, not the file name):
   row is already there when the account has one of the same amount up to OTHER_KIND_DAYS
   away, as for the import). The account you pick when asked is where that file goes, whatever
   its rows (`parse(picked=…)`, issue #159); the next file with its name is checked again.
-- Actual Budget's transaction export: not imported as transactions, only learnt from
-  (its categories and which payees went where). See `learn_from_actual()`.
+- Exports of the person's old budgeting app, never imported as transactions, only learnt from:
+  which payees went in which category (`learn_from_export()`). Actual Budget's transaction CSV
+  (`Account,Date,Payee,Notes,Category_Group,Category,Amount`; its Notes are the bank's text only
+  when SimpleFIN's); Actual's export zip (`db.sqlite` + `metadata.json`, read from a copy,
+  read-only; the bank's text is `imported_description`, else the payee, never the notes); YNAB's
+  register (`… - Register.csv`, in YNAB's export zip or loose, as Safari unzips downloads; tab-separated for a currency written with a decimal comma). YNAB's `Plan.csv`
+  is the AI assistant's (issue #212): the app ignores it. Until the budget has a category of yours an
+  export makes the categories it names; after that it teaches only categories the budget has, by
+  name and old names.
 
 Which account: from what the file says (see each format; an account number counts by its whole
 number first, then its last four digits, and only for an account of the same sort (card or bank
@@ -83,6 +90,9 @@ import hashlib
 import io
 import logging
 import re
+import sqlite3
+import tempfile
+import zipfile
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -90,6 +100,8 @@ from pathlib import Path
 import banks
 import csvlayout
 import ledger
+import old_budgets
+import setup_file
 import transfers
 from payees import ADDED_HALF, ADJUSTMENT, describe, transaction_hint
 from util import day_before, money, parse_date, short_day, to_cents
@@ -104,7 +116,13 @@ ACTUAL_HEADER = ["account", "date", "payee", "notes", "category_group", "categor
 FITID_DAYS = 7  # a bank's transaction ID matches a row of the same amount this many days either side
 MANUAL_DAYS = 3  # a transaction added by hand is the bank's row of the same amount this many days either side
 SUPPORTED_SUFFIXES = {".csv", ".ofx", ".qfx", ".qbo"}
+EXPORT_SUFFIXES = {".zip"}  # YNAB's and Actual's exports: listed on onboarding's 1. Files, never auto-imported
 BANK_FORMATS = ("ofx", "tangerine_card", "tangerine_bank", "rbc", "csv")
+LEARNT_FORMATS = ("actual", "ynab")  # an old budgeting app's export: learnt from, never imported
+YNAB_REGISTER_HEADER = ["account", "flag", "date", "payee", "category group/category", "category group", "category",
+                        "memo", "outflow", "inflow", "cleared"]
+YNAB_PLAN_HEADER = ["month", "category group/category", "category group", "category"]
+EXPORT_LIMIT = 1_000_000_000  # bytes: the most a file inside an export zip may unpack to
 
 
 class ImportError_(Exception):
@@ -182,9 +200,10 @@ class Part:
 
 @dataclass
 class Parsed:
-    format: str           # one of BANK_FORMATS, or actual
+    format: str           # one of BANK_FORMATS or LEARNT_FORMATS
     parts: list = field(default_factory=list)
-    actual_rows: list = field(default_factory=list)
+    actual_rows: list = field(default_factory=list)  # an export's rows (LEARNT_FORMATS): see learn_from_export
+    setup: object = None  # an export's plan, as a setup_file.Setup (old_budgets.py), or None
     kind: str = None      # the kind of file, to tell it from another kind's: `format`, or a CSV's layout
 
     @property
@@ -205,7 +224,10 @@ class Parsed:
 def read_text(path):
     """The file's text. UTF-16 (Excel's "Unicode text") is told by its byte order mark, and a
     lone carriage return (Excel's "CSV (Macintosh)") ends a line like any other."""
-    data = Path(path).read_bytes()
+    return _decode(Path(path).read_bytes())
+
+
+def _decode(data):
     encodings = ("utf-16",) if data[:2] in (b"\xff\xfe", b"\xfe\xff") else ("utf-8-sig", "cp1252", "latin-1")
     for encoding in encodings:
         try:
@@ -326,6 +348,11 @@ def detect(text):
     head = text.lstrip()[:400]
     if head.upper().startswith("OFXHEADER") or "<OFX>" in text[:5000].upper():
         return "ofx"
+    ynab = _ynab_header(text)
+    if ynab == YNAB_REGISTER_HEADER:
+        return "ynab"
+    if ynab and ynab[:4] == YNAB_PLAN_HEADER:
+        return "ynab_plan"
     try:
         first = next(csv.reader(io.StringIO(text)))
     except (StopIteration, csv.Error):  # empty, or not a table the csv module can read
@@ -356,6 +383,8 @@ def parse(path, conn=None, picked=None):
 
 
 def _parse(path, conn, picked=None):
+    if path.suffix.lower() in EXPORT_SUFFIXES:
+        return _parse_zip(path)
     text = read_text(path)
     fmt = detect(text)
     if fmt == "tangerine_card":
@@ -370,6 +399,10 @@ def _parse(path, conn, picked=None):
         return _parse_csv(text, path.name, conn, picked)
     if fmt == "actual":
         return _parse_actual(text)
+    if fmt == "ynab":
+        return _parse_ynab(text)
+    if fmt == "ynab_plan":
+        return _parse_ynab_plan(text)
     raise ImportError_("This doesn't look like a bank file: no column of dates and amounts.")
 
 
@@ -910,17 +943,157 @@ def csv_account(conn, layout_id, key, rows, balance):
 
 
 def _parse_actual(text):
+    """Actual's transaction CSV. Its Notes hold the bank's text when SimpleFIN brought the row in, else the person's
+    own notes (_actual_description): then the payee's name is what it learns from."""
     reader = csv.DictReader(io.StringIO(text))
     out = []
     for r in reader:
         r = {(k or "").strip().lower(): (v or "").strip() for k, v in r.items()}
         try:
             out.append({"date": parse_date(r["date"]), "amount": to_cents(r["amount"]), "payee": r.get("payee", ""),
-                        "notes": r.get("notes", ""), "group": r.get("category_group", ""),
-                        "category": r.get("category", ""), "account": r.get("account", "")})
+                        "description": _actual_description(r.get("notes", "")) or r.get("payee", ""),
+                        "group": r.get("category_group", ""), "category": r.get("category", ""),
+                        "account": r.get("account", ""), "income": False})
         except (ValueError, KeyError):
             continue
-    return Parsed("actual", actual_rows=out)
+    return Parsed("actual", actual_rows=out, kind="actual")
+
+
+# ── an old budgeting app's export (issue #212) ──
+
+def _ynab_header(text):
+    """The first line of a YNAB export CSV read as a header (comma-separated, or tab-separated for a currency
+    written with a decimal comma), lower-cased, or None."""
+    first = text.lstrip("﻿").split("\n", 1)[0]
+    try:
+        cells = next(csv.reader([first], delimiter="\t" if "\t" in first else ","))
+    except (StopIteration, csv.Error):
+        return None
+    return [c.strip().lower() for c in cells]
+
+
+def _parse_ynab(text):
+    """YNAB's register: a row per transaction or split line. Amount = Inflow − Outflow. Transfers between accounts
+    (`Transfer : …`), starting balances and the Credit Card Payments group teach nothing; `Inflow: Ready to Assign`
+    teaches Income."""
+    text = text.lstrip("﻿")
+    comma = "\t" in text.split("\n", 1)[0]  # YNAB writes a decimal-comma currency's export with tabs
+    reader = csv.reader(io.StringIO(text), delimiter="\t" if comma else ",")
+    next(reader, None)
+    lines = [[c.strip() for c in line] for line in reader if len(line) >= len(YNAB_REGISTER_HEADER)]
+    order = _date_order(line[2] for line in lines)
+    out = []
+    for account, _flag, day, payee, both, group, category, _memo, outflow, inflow, *_ in lines:
+        if not category or payee.lower().startswith("transfer :") or payee.lower() == "starting balance" \
+                or group.lower() == "credit card payments":
+            continue
+        try:
+            amount = _ynab_money(inflow, comma) - _ynab_money(outflow, comma)
+            when = parse_date(day, order)
+        except ValueError:
+            continue
+        income = both.lower() == "inflow: ready to assign" or (group.lower() == "inflow" and
+                                                                category.lower() == "ready to assign")
+        out.append({"date": when, "amount": amount, "payee": payee, "description": payee, "group": group,
+                    "category": category, "account": account, "income": income})
+    return Parsed("ynab", actual_rows=out, kind="ynab")
+
+
+def _date_order(days):
+    """Whether a column of dates puts the day or the month first (YNAB writes them as the person chose):
+    'dmy' when a first number is over 12, 'mdy' when a second one is, else 'mdy'. ISO dates read either way."""
+    for day in days:
+        m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}", day)
+        if m and int(m.group(1)) > 12:
+            return "dmy"
+        if m and int(m.group(2)) > 12:
+            return "mdy"
+    return "mdy"
+
+
+def _parse_ynab_plan(text):
+    """YNAB's `… - Plan.csv` alone (Safari unzipped the export): its plan, no transactions (old_budgets.ynab_plan)."""
+    try:
+        return Parsed("ynab", kind="ynab_plan", setup=old_budgets.ynab_plan(text))
+    except old_budgets.NotAPlan as e:
+        raise ImportError_(str(e)) from None
+
+
+_ynab_money = old_budgets.ynab_money  # "$1,256.00", or "1.256,00 €" in a tab-separated export
+
+
+def _parse_zip(path):
+    """YNAB's export zip (its `… - Register.csv`) or Actual's (`db.sqlite` + `metadata.json`)."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            members = {Path(i.filename).name.lower(): i for i in z.infolist()
+                       if not i.is_dir() and not Path(i.filename).name.startswith("._")}
+            db = members.get("db.sqlite")
+            register = next((i for name, i in members.items() if name.endswith("register.csv")), None)
+            if db and "metadata.json" in members:
+                if db.file_size > EXPORT_LIMIT:
+                    raise ImportError_("This Actual Budget export is too big to read.")
+                with tempfile.TemporaryDirectory() as folder:
+                    copy = Path(folder) / "db.sqlite"
+                    with z.open(db) as source, open(copy, "wb") as target:
+                        while chunk := source.read(1 << 20):
+                            target.write(chunk)
+                    return _parse_actual_db(copy)
+            plan = next((i for name, i in members.items() if name.endswith("plan.csv")), None)
+            if register or plan:
+                if any(i.file_size > EXPORT_LIMIT for i in (register, plan) if i):
+                    raise ImportError_("This YNAB export is too big to read.")
+                parsed = _parse_ynab(_decode(z.read(register))) if register else Parsed("ynab", kind="ynab")
+                if plan:
+                    parsed.setup = _parse_ynab_plan(_decode(z.read(plan))).setup
+                return parsed
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, NotImplementedError, EOFError) as e:
+        raise ImportError_(f"This zip can't be read ({e}).") from None
+    raise ImportError_("This zip isn't a YNAB or Actual Budget export.")
+
+
+# Actual's own schema: when Actual changes it, this changes with it. A split line without a payee of its own has
+# its parent's.
+_ACTUAL_ROWS = """
+SELECT t.date, t.amount, t.imported_description, p.name AS payee, p.transfer_acct,
+       c.name AS category, c.is_income, g.name AS grp, a.name AS account
+FROM transactions t
+JOIN accounts a ON a.id = t.acct
+LEFT JOIN transactions parent ON parent.id = t.parent_id
+LEFT JOIN category_mapping cm ON cm.id = t.category
+LEFT JOIN categories c ON c.id = COALESCE(cm.transferId, t.category)
+LEFT JOIN category_groups g ON g.id = c.cat_group
+LEFT JOIN payee_mapping pm ON pm.id = COALESCE(t.description, parent.description)
+LEFT JOIN payees p ON p.id = COALESCE(pm.targetId, t.description, parent.description)
+WHERE t.tombstone = 0 AND t.isParent = 0 AND a.offbudget = 0 AND COALESCE(t.starting_balance_flag, 0) = 0
+"""
+
+
+def _parse_actual_db(path):
+    """Actual's budget, from a copy opened read-only: its transactions in budget accounts, split lines and not their
+    parents. A transfer between accounts (its payee is one: transfer_acct) teaches nothing; an income category teaches
+    Income. The bank's text is imported_description, else the payee's name: never the notes, the person's own."""
+    try:
+        conn = sqlite3.connect(f"{Path(path).as_uri()}?mode=ro", uri=True)
+        try:
+            rows = conn.execute(_ACTUAL_ROWS).fetchall()
+            plan = old_budgets.actual_plan(conn)
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        raise ImportError_(f"This Actual Budget export's database isn't one the app can read ({e}).") from None
+    out = []
+    for day, amount, imported, payee, transfer, category, income, group, account in rows:
+        if transfer or not category:
+            continue
+        try:
+            when = parse_date(str(day))
+        except ValueError:
+            continue
+        description = (imported or "").strip() or (payee or "")  # its notes are the person's own
+        out.append({"date": when, "amount": int(amount or 0), "payee": payee or "", "description": description,
+                    "group": group or "", "category": category, "account": account or "", "income": bool(income)})
+    return Parsed("actual", actual_rows=out, kind="actual_db", setup=plan)
 
 
 # ── the budget's currency ────────────────────────────────────
@@ -974,7 +1147,7 @@ def fitting(conn, parsed, currency):
     CSV, an OFX file with several statements) only the other currency's are left out, so they're never asked about
     ("new account?", "is it what you owe?"). `currency` None (the budget has none yet): the one most of the file's own
     accounts say."""
-    if parsed.format == "actual":
+    if parsed.format in LEARNT_FORMATS:
         return parsed, []
     currency = currency or majority_currency(conn, [parsed])
     skipped = [p for p in parsed.parts if p.currency and p.currency != currency]
@@ -990,7 +1163,7 @@ def kept_file_currency(conn, imp, path):
     """The currency an imported file, kept in Imported Files, says the import's account is in, or None (issue #76:
     a budget from before 1.4.3 takes the currency its files say)."""
     parsed = parse(path, conn, imp["account_id"])
-    if parsed.format == "actual":
+    if parsed.format in LEARNT_FORMATS:
         return None
     part = _part_of(conn, parsed, imp["account_id"])
     return part.currency if part else None
@@ -1150,8 +1323,8 @@ def import_parsed(conn, parsed, filename, sha, archived_path=None, accounts=None
     `new_ids` are for the inbox. `accounts`: {part index: account id} for parts whose
     account the person chose. `answers`: {part index: 'owed' or 'favour'} for a card balance the
     person said the sign of (see balance_questions). Call inside db.write()."""
-    if parsed.format == "actual":
-        raise ImportError_("Actual Budget exports are learnt from, not imported.")
+    if parsed.format in LEARNT_FORMATS:
+        raise ImportError_("YNAB and Actual Budget exports are learnt from, not imported.")
     accounts, answers = accounts or {}, answers or {}
     return [_import_part(conn, parsed.format, part, filename, sha, archived_path, accounts.get(i), parsed.kind,
                          answers.get(i))
@@ -1294,7 +1467,7 @@ def note_kept_file(conn, imp, path):
     account's (issue #169). It changes no transaction. Returns how many notes it added. Call inside db.write()."""
     acct = conn.execute("SELECT kind FROM accounts WHERE id = ?", (imp["account_id"],)).fetchone()
     parsed = parse(path, conn)
-    if acct is None or parsed.format == "actual":
+    if acct is None or parsed.format in LEARNT_FORMATS:
         return 0
     part = _part_of(conn, parsed, imp["account_id"])
     if part is None:
@@ -1448,22 +1621,41 @@ def _import_part(conn, fmt, part, filename, sha, archived_path, account_id=None,
     return result
 
 
-def learn_from_actual(conn, parsed):
-    """Takes categories and payee → category examples from an Actual Budget export.
+def learn_from_export(conn, parsed, make=True):
+    """Payee → category examples from an old budgeting app's export (LEARNT_FORMATS), which suggest categories as
+    past transactions do. Never imported as transactions.
 
-    Categories are matched by name, including names they used to have (so renaming
-    "Eating Out" to "Food" here still matches Actual's "Eating Out"); missing ones are
-    created. Returns {'examples': n (new ones), 'already_learnt': n, 'categories_created': [...]}."""
-    created, examples, already = [], 0, 0
+    Categories are matched by name, including names they used to have (so renaming "Eating Out" to "Food" here
+    still matches the export's "Eating Out"); a card's payment category never. Income (YNAB's `Inflow: Ready to
+    Assign`, Actual's income categories) teaches the app's own Income. Until the budget has a category of yours, an
+    export makes the categories its transactions name, in their groups (decided on #212; never in a group the app
+    keeps for itself, like YNAB's Hidden Categories: setup_file.RESERVED_GROUPS); after that it only teaches, and
+    the rows naming a category the budget doesn't have are skipped, so the categories you left out don't come back.
+    Card payments and transfers between accounts never teach (the readers leave them out). `make` False: it only
+    teaches whatever the budget has (service._bringing: after setting up). Each example once, by its own `source` ('ynab' or 'actual').
+    Returns {'examples': n (new ones), 'already_learnt': n, 'categories_created': [...], 'skipped': n, 'payees': [the
+    ids of the payees new examples taught, each once]}."""
+    created, examples, already, skipped, payees = [], 0, 0, 0, []
     seen = {}  # (payee, category, amount, date) → how many of those this file has had so far
+    source = "ynab" if parsed.format == "ynab" else "actual"
+    make = make and not conn.execute(
+        "SELECT 1 FROM categories c JOIN category_groups g ON g.id = c.group_id WHERE g.role = 'normal'").fetchone()
     income_id = ledger.income_category(conn)
     income_group = conn.execute("SELECT group_id FROM categories WHERE id = ?", (income_id,)).fetchone()["group_id"]
+    payments = {r[0] for r in conn.execute("SELECT id FROM categories WHERE debt_account_id IS NOT NULL")}
     for r in parsed.actual_rows:
         group_name, cat_name = r["group"], r["category"]
         if not cat_name or cat_name.lower() == "starting balances":
             continue
-        category_id = ledger.find_category_by_name(conn, cat_name)
+        category_id = income_id if r["income"] else ledger.find_category_by_name(conn, cat_name)
+        if category_id in payments:
+            category_id = None
+        if category_id is None and not make and group_name.lower() == "income":
+            category_id = income_id  # Actual's CSV once it only teaches: its income group is the app's Income
         if category_id is None:
+            if not make or (group_name.casefold() in setup_file.RESERVED_GROUPS and group_name.lower() != "income"):
+                skipped += 1
+                continue
             if group_name.lower() == "income":
                 group_id = income_group
             else:
@@ -1476,9 +1668,9 @@ def learn_from_actual(conn, parsed):
             category_id = conn.execute("INSERT INTO categories (group_id, name, sort) VALUES (?, ?, ?)",
                                        (group_id, cat_name, sort)).lastrowid
             created.append(cat_name)
-        raw = _actual_description(r["notes"]) or r["payee"]
-        desc = describe(raw, "", "credit_card" if "card" in r["account"].lower() or "master" in r["account"].lower()
-                        or "visa" in r["account"].lower() else "chequing")
+        account = r["account"].lower()
+        desc = describe(r["description"], "", "credit_card" if "card" in account or "master" in account
+                        or "visa" in account else "chequing")
         if desc.hint == "transfer":
             continue
         payee_id, _ = ledger.resolve_payee(conn, desc)
@@ -1488,23 +1680,35 @@ def learn_from_actual(conn, parsed):
         key = (payee_id, category_id, r["amount"], r["date"])
         seen[key] = seen.get(key, 0) + 1
         have = conn.execute("SELECT COUNT(*) FROM examples WHERE payee_id = ? AND category_id = ? AND amount = ? "
-                            "AND date = ? AND source = 'actual'", key).fetchone()[0]
+                            "AND date = ? AND source = ?", (*key, source)).fetchone()[0]
         if have >= seen[key]:
             already += 1
             continue
-        conn.execute("INSERT INTO examples (payee_id, category_id, amount, date, source) VALUES (?, ?, ?, ?, 'actual')", key)
+        conn.execute("INSERT INTO examples (payee_id, category_id, amount, date, source) VALUES (?, ?, ?, ?, ?)",
+                     (*key, source))
         examples += 1
-    return {"examples": examples, "already_learnt": already, "categories_created": created}
+        if payee_id not in payees:
+            payees.append(payee_id)
+    return {"examples": examples, "already_learnt": already, "categories_created": created, "skipped": skipped,
+            "payees": payees}
+
+
+_PROVINCES = ("AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT")
 
 
 def _actual_description(notes):
-    """Actual's Notes hold the bank's text. Rows that came through SimpleFIN look like
-    "2%  SQ *CORNER BAKERY CALGARY AB Fast Food (Quick Service)": drop the reward
-    rate in front and the aggregator's category after the province."""
-    text = re.sub(r"^\d+(\.\d+)?%\s+", "", str(notes or "").strip())
+    """The bank's text in Actual's Notes, or "" when they're the person's own (tags like "#gift", a note): only the
+    text SimpleFIN puts there counts, "2%  SQ *CORNER BAKERY CALGARY AB Fast Food (Quick Service)" (a reward rate
+    in front) or "SAMPLE CAFE CALGARY AB" (a province's code after the merchant and town). The rate in front and the
+    aggregator's category after the province are dropped."""
+    text = str(notes or "").strip()
+    rated = re.match(r"^\d+(\.\d+)?%\s+", text)
+    text = text[rated.end():] if rated else text
     tokens = text.split()
+    if any(t.startswith("#") for t in tokens):
+        return ""
     for i in range(len(tokens) - 1, 0, -1):
-        if tokens[i] in ("AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT") \
-                and i < len(tokens) - 1:
+        before = " ".join(tokens[:i])
+        if tokens[i] in _PROVINCES and before == before.upper():  # SimpleFIN's text is upper case ("Trip to ON …" isn't)
             return " ".join(tokens[:i + 1])
-    return text
+    return text if rated else ""

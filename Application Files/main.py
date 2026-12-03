@@ -32,7 +32,7 @@ from pathlib import Path
 import computer
 
 APP_NAME = "I Need A Budget"
-VERSION = "1.5.0"  # the build reads it from here; see the release checklist in docs/DEVELOPMENT.md
+VERSION = "1.6.0"  # the build reads it from here; see the release checklist in docs/DEVELOPMENT.md
 THIS_COMPUTER = computer.this()  # the Mac's or Windows' side of everything below
 if os.environ.get("INAB_DATA_DIR"):  # for development/testing against a throwaway folder
     DATA_DIR = Path(os.environ["INAB_DATA_DIR"]).expanduser()
@@ -169,6 +169,9 @@ class BudgetApp:
             "install_update": self._restart_into_update,
             "set_github_token": self._set_github_token,
             "sync_folders": self._sync_folders,
+            "open_folder": self._open_folder,
+            "trash": self._computer.trash,
+            "copy_text": self._computer.copy_text,
         })
         # One look at the budget folder at a time: the watcher's round, or the page's as it quits (_look_before_quit).
         # Neither waits on the window's thread inside it, as a quit there (_back_up) waits for it.
@@ -218,7 +221,7 @@ class BudgetApp:
         result = self._window.create_file_dialog(
             webview.FileDialog.OPEN, allow_multiple=True,
             directory=str(self._settings.downloads_dir()),
-            file_types=("Bank exports (*.csv;*.CSV;*.qfx;*.QFX;*.ofx;*.OFX;*.qbo;*.QBO)", "All files (*.*)"))
+            file_types=("Bank exports (*.csv;*.CSV;*.qfx;*.QFX;*.ofx;*.OFX;*.qbo;*.QBO;*.zip;*.ZIP)", "All files (*.*)"))
         return list(result or [])
 
     def _choose_folder(self, start=None):
@@ -359,7 +362,10 @@ class BudgetApp:
         if not paths:
             return
         outcome = self._service.dispatch("import_files", [paths])
-        self._send("imported", outcome.get("result") or {"error": outcome.get("error")})
+        result = outcome.get("result") or {"error": outcome.get("error")}
+        if outcome.get("ok") and "step" in outcome:  # the step it made, for its toast's Undo (a bring-over's)
+            result = {**result, "step": outcome["step"]}
+        self._send("imported", result)
 
     # ── window (main thread) ──
 
