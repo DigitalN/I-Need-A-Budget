@@ -748,19 +748,24 @@ late with only recent transactions counts as new (the accepted cost).
   set by the PRs themselves, so merging is all the maintainer does. The first PR after a
   release raises it (1.0.1 → 1.0.2 by default, 1.0.x → 1.1.0 only for a change big enough
   to deserve it); the PRs after it leave it alone until that version is released, so PRs
-  made side by side don't clash on it. It's 1.6.0 until 1.6.0 is released: 1.5.0 is out, and
-  #212 (setting up with an AI assistant) raised it to 1.6.0, big enough for a minor version.
-  Never leave the bump for a separate PR after the merge.
-- **A release happens only when the maintainer says it's ready** (their rule since
-  2026-11-09, as bugs kept turning up). A merge, a finished list or every session being
-  done is never the go-ahead. Then Claude starts the Release workflow
+  made side by side don't clash on it. A PR that changes nothing in `Application Files/` leaves it
+  alone. 1.6.0 came out on 2026-12-02 (#212, bringing a budget over), so the first PR after it
+  raises it to 1.6.1. Never leave the bump for a separate PR after the merge.
+- **A release goes out on the maintainer's word** (decided 2026-12-03; from 2026-11-09 it was only
+  when they said it was ready, as bugs kept turning up). Telling a chat to merge a PR ("merge PR
+  220") is the go-ahead to merge it and release; "release" is the go-ahead for what's merged
+  already (a fix chat merging its own PR after its review releases nothing); "merge, don't
+  release" holds a PR back. A merge on GitHub's website, a finished list or every session being
+  done is never the go-ahead, and a PR that changes nothing in `Application Files/` merges
+  without a release. Then Claude starts the Release workflow
   (`.github/workflows/release.yml`, issue #190) from a computer that has `.git-denylist` (today
   the Mac): `gh workflow run release.yml --ref main -F notes=@NOTES.md`, the notes written
   outside the repo and checked with `scripts/hooks/privacy_check.py --need-denylist` first
   (GitHub's machines can't check private words), covering every PR merged since the last release.
-  It builds, signs and checks both apps on GitHub's machines and publishes only once the
-  maintainer approves its `release` environment and every check passed. The maintainer never
-  builds. Installed copies only update when a release is published on GitHub.
+  It builds, signs and checks both apps on GitHub's machines and publishes once every check
+  passed, with no Approve (dropped on 2026-12-03, ADR 0009: one step too many). Claude checks
+  what it published and tells the maintainer. The maintainer never builds. Installed copies only
+  update when a release is published on GitHub.
 - The repository is **public** (it was private at first). It's
   **GPL-3.0-only**, the maintainer's choice, made knowing the GPL allows selling: what
   they want is that nobody builds a closed product from it. `docs/NOTICE` is a section 7(b)
@@ -794,8 +799,8 @@ late with only recent transactions counts as new (the accepted cost).
   the Mac app with the maintainer's Apple Development certificate (team `XT4LT7MS6Y`;
   installed copies refuse updates from any other team; no Developer ID or notarization), the
   Windows installer with our own Ed25519 release key. Both are secrets of the `release`
-  environment, which only a run on main reaches, after the maintainer's Approve; every other run
-  is a dry run with throwaway identities.
+  environment, which only a run started on main reaches; every other run is a dry run with
+  throwaway identities.
 - Releases have the `.dmg`, `I-Need-A-Budget-<version>-Setup.exe` and its `.sig`, nothing else.
 
 ## Testing on the maintainer's Mac
@@ -835,7 +840,8 @@ late with only recent transactions counts as new (the accepted cost).
 ## Git
 
 - Work on a branch, not `main`. When the work is done, Claude pushes it and opens the pull
-  request itself; merging is the maintainer's.
+  request itself; merging is on the maintainer's word: they merge on GitHub, or tell a chat to
+  merge it, which releases too (see Releasing).
 - Commit titles say what changed, never the version (not "1.2.5: …"): GitHub shows each
   file's last commit title beside it, and the version is already in `VERSION` and the tag.
 - The pre-commit hook must stay on (`git config core.hooksPath` → `scripts/hooks`).

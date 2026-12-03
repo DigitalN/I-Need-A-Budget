@@ -4,9 +4,8 @@ Releases are built by GitHub Actions, the Mac app on a GitHub Mac and the Window
 on a GitHub Windows machine, so releasing needs neither the maintainer's Mac nor a PC. The
 Apple Development certificate (team `XT4LT7MS6Y`), which installed Mac copies require on
 an update, is a secret of a protected `release` environment, and so is our own Ed25519
-release key, whose public half Windows copies use to check an update. The release run waits
-for the maintainer's Approve before it can reach either, and publishes only when both builds
-pass every check. This replaces ADR 0003 (on the shelved `claude/windows-support` branch),
+release key, whose public half Windows copies use to check an update. Only a release run
+started on main can reach either, and it publishes only when both builds pass every check. This replaces ADR 0003 (on the shelved `claude/windows-support` branch),
 which kept Mac builds on the Mac so the certificate never left it.
 
 ## Considered options
@@ -23,11 +22,13 @@ which kept Mac builds on the Mac so the certificate never left it.
 ## Consequences
 
 - Anyone who got into the GitHub account could now ship signed code to every copy; before,
-  they would have needed the Mac too. Two-factor sign-in is the guard. The environment's
-  Approve only guards against a release run started by mistake or from the wrong branch, not
-  against a stolen login: the maintainer is its only reviewer and self-reviews are allowed, so
-  whoever holds their GitHub login (a stolen token included) could approve through the API.
-  Claude never approves a release run.
+  they would have needed the Mac too. Two-factor sign-in is the guard.
+- Until 2026-12-03 the environment also waited for the maintainer's Approve. It only guarded
+  against a release run started by mistake, not against a stolen login: the maintainer was its
+  only reviewer and self-reviews were allowed, so whoever held their GitHub login (a stolen
+  token included) could approve through the API. The maintainer dropped it then ("approving
+  these extra steps is annoying"): a run on main publishes once every check passes. Claude starts
+  one only on the maintainer's word: telling a chat to merge a PR, or to release.
 - The first Windows install shows "Windows protected your PC" (More info → Run anyway).
   Updates don't, because the app downloads them itself.
 - A copy of the release key is kept in the maintainer's password manager. If it were lost

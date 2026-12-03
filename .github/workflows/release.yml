@@ -6,8 +6,8 @@
 #   gh workflow run release.yml --ref main -F notes=@NOTES.md     a release (notes written outside the repository)
 #   gh workflow run release.yml --ref main -f dry_run=true         everything but publishing
 #
-# Only a run started on main reaches the `release` environment, whose secrets sign both apps, and it waits
-# there for the maintainer's Approve. Every other run is a dry run that signs with throwaway identities
+# Only a run started on main reaches the `release` environment, whose secrets sign both apps (no Approve
+# since 2026-12-03: docs/adr/0009). Every other run is a dry run that signs with throwaway identities
 # made in the run and forgotten: pull requests and pushes that change how a release is built or checked
 # (the paths below) run one, so this workflow is tried before it's ever on main. docs/DEVELOPMENT.md →
 # Release checklist says how it's used.
@@ -103,7 +103,7 @@ jobs:
           version=$(sed -n 's/^VERSION = "\([^"]*\)".*/\1/p' "Application Files/main.py")
           [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || fail "Couldn't read VERSION from Application Files/main.py."
 
-          # A run started on main signs with the release secrets, after the Approve; only it may publish.
+          # A run started on main signs with the release secrets; only it may publish.
           real=false; publish=false
           if [[ "$EVENT" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]; then
             real=true
@@ -262,7 +262,7 @@ jobs:
         with:
           name: mac-app
           path: ${{ runner.temp }}/out/mac-app.zip
-          retention-days: 7  # the Sign job may wait days for the Approve
+          retention-days: 7  # a failed Sign can be re-run for 7 days
           if-no-files-found: error
 
   build-windows:
@@ -308,13 +308,12 @@ jobs:
         with:
           name: windows-installer
           path: ${{ runner.temp }}/out/I-Need-A-Budget-${{ needs.check.outputs.version }}-Setup.exe
-          retention-days: 7  # the Sign job may wait days for the Approve
+          retention-days: 7  # a failed Sign can be re-run for 7 days
           if-no-files-found: error
 
-  # The only job that can reach the release secrets: it runs only for a run started on main, after the
-  # maintainer's Approve, and only once the tests and both builds have passed. It runs nothing but the
-  # repository's own scripts, Apple's tools and OpenSSL (no package from PyPI), and deletes the keychain
-  # and the key before it ends. sign-dry shares its other steps (YAML anchors) and signs with throwaway
+  # The only job that can reach the release secrets: it runs only for a run started on main, and only
+  # once the tests and both builds have passed. It runs nothing but the repository's own scripts,
+  # Apple's tools and OpenSSL (no package from PyPI), and deletes the keychain and the key before it ends. sign-dry shares its other steps (YAML anchors) and signs with throwaway
   # identities through the same scripts; it has no environment, and no step of it names a secret.
   sign:
     name: Sign (release secrets)
