@@ -75,6 +75,7 @@ def test_the_previews_chooser_reads_what_was_chosen_and_a_cancel(monkeypatch, tm
     scripts = []
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: scripts.append(args[-1]) or next(answers))
     assert preview.mac_choose("files", tmp_path) == [f"{tmp_path}/a.csv", f"{tmp_path}/b.zip"]
-    assert "with multiple selections allowed" in scripts[0] and f'POSIX file "{tmp_path}"' in scripts[0]
+    where = str(tmp_path).replace("\\", "\\\\").replace('"', '\\"')  # as the script writes it: a Windows path's \ doubled
+    assert "with multiple selections allowed" in scripts[0] and f'POSIX file "{where}"' in scripts[0]
     assert preview.mac_choose("files", tmp_path / "gone") == []  # cancelled; the nearest folder that's there
     assert preview.mac_choose("folder", tmp_path) == f"{tmp_path}/Budget"
