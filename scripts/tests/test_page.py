@@ -936,9 +936,13 @@ def test_every_screen_change_in_setup_clears_or_sets_the_notice():
 def test_settings_learns_from_either_apps_export_and_handles_a_bank_file():
     """The second pass of #212: the row says both apps; what it learnt reads as setup's (learntText, skipped rows
     too); a bank file chosen there is asked about (setupFiles) or said, as a dropped one is."""
-    assert "row('Learn from YNAB or Actual Budget', 'Which payees went to which category, from its export'" in PAGE
+    assert "row('Learn from YNAB or Actual Budget', 'Which payees went to which category, from its export.'" in PAGE
     assert "Learn from an Actual Budget export" not in PAGE
     start = PAGE.index("else if (act === 'learn-actual') {")
     handler = PAGE[start:PAGE.index("\n  }\n", start)]
     assert "importMessage(r)" in handler and "learntText(r.learnt)" in handler
     assert "await setupFiles(waiting," in handler and "lastStep = null;" in handler
+    # An export alone has Undo (or no button), never Open Inbox for what was waiting already (the third pass of #212)
+    assert ("else if (text && r.learnt && !(r.results || []).length) toast(text, lastStep !== null ? "
+            "{ long: true, action: undoAction } : {});") in handler
+    assert handler.index("r.learnt && !(r.results") < handler.index("importToast(")

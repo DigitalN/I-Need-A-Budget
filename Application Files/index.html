@@ -3251,7 +3251,7 @@ async function renderSettings() {
         ${row('Appearance', '', `<div class="seg" id="theme">${['system', 'light', 'dark'].map(t => `<button data-theme-set="${t}" aria-pressed="${settings.theme === t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>`)}
         ${row('Import from Downloads', 'Automatically import files from your Downloads folder.', toggle('auto_import'))}
         ${row('Overspending', OVERSPENDING[settings.overspending][1], `<div class="seg">${Object.entries(OVERSPENDING).map(([k, [label]]) => `<button data-overspending="${k}" aria-pressed="${settings.overspending === k}">${label}</button>`).join('')}</div>`)}
-        ${row('Learn from YNAB or Actual Budget', 'Which payees went to which category, from its export', '<button class="btn" data-act="learn-actual">Choose file…</button>')}
+        ${row('Learn from YNAB or Actual Budget', 'Which payees went to which category, from its export.', '<button class="btn" data-act="learn-actual">Choose file…</button>')}
       </div>
       <div class="card">
         ${row('Check for updates at launch', `<span id="update-text">${esc(updText)}</span>`, toggle('update_automatically'))}
@@ -3285,6 +3285,9 @@ async function settingsAction(btn) {
       const message = importMessage(r), waiting = r.needs_setup || [];
       const text = [message && message.text, (r.results || []).length && r.learnt ? learntText(r.learnt) : ''].filter(Boolean).join(' · ');
       if (waiting.length) await setupFiles(waiting, text ? { text, inbox: message && message.inbox, error: message && message.error } : null);
+      // An export alone: Undo when it made a step, no button when it changed nothing (message.inbox is the whole
+      // Inbox, not what it added). With a bank file, its import cleared ⌘Z: Open Inbox, as for a drop.
+      else if (text && r.learnt && !(r.results || []).length) toast(text, lastStep !== null ? { long: true, action: undoAction } : {});
       else if (text && message && (message.inbox || message.error)) importToast({ ...message, text });
       else if (text) toast(text, lastStep !== null ? { long: true, action: undoAction } : {});
     }
