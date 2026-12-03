@@ -418,7 +418,7 @@ _BALANCES_STEP = r'''
 const ACCOUNTS = __ACCOUNTS__;
 const out = { calls: [], toasts: [], html: '' };
 const state = {};
-const root = { hidden: true, innerHTML: '' };
+const root = { hidden: true, innerHTML: '', dataset: {} };
 let inputs = [];
 function drawn(html) {  // the <input>s the page drew: boxes to type in and tick
   return [...html.matchAll(/<input([^>]*)>/g)].map(m => {

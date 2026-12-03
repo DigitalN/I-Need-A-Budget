@@ -368,7 +368,8 @@ body.dragging .drop-hint { display: flex; }
 
 /* ── onboarding ─────────────────────────────── */
 .onboard { position: fixed; inset: 0; background: var(--bg); z-index: 40; overflow-y: auto; }
-.onboard .inner { max-width: 760px; margin: 0 auto; padding: 40px 30px 60px; }
+/* bottom: room for a two-line toast (and its 22px from the edge), so the last row scrolls clear of it */
+.onboard .inner { max-width: 760px; margin: 0 auto; padding: 40px 30px 110px; }
 .steps { display: flex; gap: 6px; margin: 14px 0 26px; }
 .steps div { flex: 1; height: 4px; border-radius: 2px; background: var(--seg-bg); }
 .steps div.done { background: var(--accent); }
@@ -657,9 +658,14 @@ let openPanel = null;
 async function redrawAfterUndo() {
   if (!$('#onboard').hidden) {
     // Setting up: what the step shows comes from what's true now (#212's validation: after an undo took back what
-    // came over, 1. Files' Back still asked "Start over?"). Undoing Start over lands on 1. Files: it's back.
+    // came over, 1. Files' Back still asked "Start over?"). Undoing Start over lands on 1. Files: it's back, from
+    // the question or the screen after it, as a drop there does (the AI screen's folder to the Trash: a setup file
+    // isn't read once something has come over).
     ob.files = await call('scan_downloads'); ob.results = null;
-    if (ob.ai === 'ask' && ob.files.brought_over) { ob.ai = null; ob.step = 0; }
+    if (['ask', 'export', 'wait'].includes(ob.ai) && ob.files.brought_over) {
+      if (ob.ai === 'wait') await call('skip_setup_with_ai');
+      ob.ai = null; ob.aiLook = null; ob.step = 0;
+    }
     const list = $('#ob-cats');
     if (ob.step === 1 && !ob.ai && list && list.redraw) await list.redraw();  // keeps where you were in the list
     else await renderOnboarding();
@@ -3283,7 +3289,7 @@ async function settingsAction(btn) {
     const r = await call('learn_actual_file');
     if (r) {
       const message = importMessage(r), waiting = r.needs_setup || [];
-      const text = [message && message.text, (r.results || []).length && r.learnt ? learntText(r.learnt) : ''].filter(Boolean).join(' · ');
+      const text = [message && message.text, (r.results || []).length && r.learnt ? learntText(r.learnt, r.rechecked) : ''].filter(Boolean).join(' · ');
       if (waiting.length) await setupFiles(waiting, text ? { text, inbox: message && message.inbox, error: message && message.error } : null);
       // An export alone: Undo when it made a step, no button when it changed nothing (message.inbox is the whole
       // Inbox, not what it added). With a bank file, its import cleared ⌘Z: Open Inbox, as for a drop.
@@ -3547,6 +3553,8 @@ async function renderOnboarding() {
     ob.os = os;
   }
   root.innerHTML = `<div class="inner">${head}${body}</div>`;
+  const screen = `${ob.step}:${ob.ai}`;  // a new screen opens at its top; a redraw of the same one keeps the scroll
+  if (root.dataset.screen !== screen) { root.dataset.screen = screen; root.scrollTop = 0; }
   if (ob.step === 0 && !ob.ai)  // the main button says what it'll do: Import and continue only with a file ticked
     $$('input[data-file]', root).forEach(box => box.addEventListener('change', () => {
       $('[data-ob="import"]', root).textContent = $$('input[data-file]', root).some(b => b.checked) ? 'Import and continue' : 'Continue';
@@ -3705,12 +3713,18 @@ function importMessage(payload) {
     : results.length ? `Nothing new in ${files}` : summarizeImport(payload)) + (results.length ? notes : ''), inbox: !!(review || refused.length) };
 }
 // What an old app's export did: "Brought over … · learnt 12 payees", "Kept your categories · learnt 12 payees from
-// YNAB" (Keep mine), "Learnt 12 payees from YNAB", or "Nothing new to learn from YNAB". Payees, each once.
-function learntText(l) {
+// YNAB" (Keep mine), "Learnt 12 payees from YNAB", or "Nothing new to learn from YNAB". Payees, each once; then what
+// the re-check categorized (`rechecked`, the import's): ", and categorized 6 waiting transactions".
+function learntText(l, rechecked = 0) {
   const payees = l.payees ? plural(l.payees, 'payee') : '';
-  if (l.brought) return `${l.brought}${payees ? ` · learnt ${payees}` : ''}`;
-  if (l.kept) return `Kept your categories${payees ? ` · learnt ${payees} from ${l.source}` : ''}`;
-  return `${payees ? `Learnt ${payees} from ${l.source}` : `Nothing new to learn from ${l.source}`}${l.skipped
+  const sorted = rechecked ? plural(rechecked, 'waiting transaction') : '';
+  const learnt = (from = '') => payees ? `learnt ${payees}${from}${sorted ? `, and categorized ${sorted}` : ''}`
+    : sorted ? `categorized ${sorted}` : '';
+  const cap = t => t[0].toUpperCase() + t.slice(1);
+  if (l.brought) return [l.brought, learnt()].filter(Boolean).join(' · ');
+  if (l.kept) return ['Kept your categories', learnt(` from ${l.source}`)].filter(Boolean).join(' · ');
+  const said = learnt(` from ${l.source}`);
+  return `${said ? cap(said) : `Nothing new to learn from ${l.source}`}${l.skipped
     ? ` · ${plural(l.skipped, 'row')} for categories you don't have` : ''}`;
 }
 // Step 4: "YNAB's Assigned amounts go in from December 2026 on.", the first of the old budget's months at or after the
@@ -3732,7 +3746,7 @@ function summarizeImport(r) {
     if (!results.slice(i + 1).some(y => y.filename === x.filename))
       for (const s of (r.skipped || []).filter(s => s.filename === x.filename)) parts.push(skippedNote(s));
   });
-  if (r.learnt) parts.push(learntText(r.learnt));
+  if (r.learnt) parts.push(learntText(r.learnt, r.rechecked));
   for (const e of r.errors || []) parts.push(`${e.filename}: ${e.error}`);
   return parts.join(' · ') || 'Nothing new';
 }

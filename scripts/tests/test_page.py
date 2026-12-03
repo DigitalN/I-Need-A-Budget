@@ -762,7 +762,7 @@ def test_an_export_that_teaches_nothing_says_why_and_a_setup_files_toast_has_und
 
 
 def test_learnt_0_isnt_said_and_one_files_is_bank_files_only():
-    assert "if (r.learnt) parts.push(learntText(r.learnt));" in PAGE and "learnt ${plural(r.learnt.examples" not in PAGE
+    assert "if (r.learnt) parts.push(learntText(r.learnt, r.rechecked));" in PAGE and "learnt ${plural(r.learnt.examples" not in PAGE
     assert "Coming from YNAB or Actual Budget? Drop its export here too" not in PAGE  # the export has its own screen
     assert "Your old budget" not in PAGE
 
@@ -867,7 +867,7 @@ const cases = [
   { payees: 0, source: 'YNAB' },
   { payees: 3, source: 'YNAB', skipped: 2 },
 ];
-console.log(JSON.stringify(cases.map(learntText)));
+console.log(JSON.stringify(cases.map(c => learntText(c))));
 """)
     assert got == ["Brought over 2 category groups, 5 categories and 3 months of amounts from YNAB · learnt 12 payees",
                    "Brought over 1 category group, 1 category and 1 month of amounts from YNAB",
@@ -940,9 +940,35 @@ def test_settings_learns_from_either_apps_export_and_handles_a_bank_file():
     assert "Learn from an Actual Budget export" not in PAGE
     start = PAGE.index("else if (act === 'learn-actual') {")
     handler = PAGE[start:PAGE.index("\n  }\n", start)]
-    assert "importMessage(r)" in handler and "learntText(r.learnt)" in handler
+    assert "importMessage(r)" in handler and "learntText(r.learnt, r.rechecked)" in handler
     assert "await setupFiles(waiting," in handler and "lastStep = null;" in handler
     # An export alone has Undo (or no button), never Open Inbox for what was waiting already (the third pass of #212)
     assert ("else if (text && r.learnt && !(r.results || []).length) toast(text, lastStep !== null ? "
             "{ long: true, action: undoAction } : {});") in handler
     assert handler.index("r.learnt && !(r.results") < handler.index("importToast(")
+
+
+def test_what_an_export_did_says_what_the_recheck_categorized():
+    """The visual pass of #212: ", and categorized 6 waiting transactions" was lost; it follows the payees."""
+    got = _run_node(_js("plural", "learntText") + """
+const b = 'Brought over 1 category group, 1 category and 1 month of amounts from YNAB';
+console.log(JSON.stringify([
+  learntText({ payees: 2, source: 'YNAB', skipped: 4 }, 6), learntText({ brought: b, payees: 11 }, 6),
+  learntText({ kept: true, payees: 2, source: 'YNAB' }, 1), learntText({ payees: 0, source: 'YNAB' }, 6),
+  learntText({ brought: b, payees: 0 }, 2), learntText({ kept: true, payees: 0, source: 'YNAB' }, 3),
+  learntText({ payees: 0, source: 'YNAB' }, 0)]));
+""")
+    assert got == ["Learnt 2 payees from YNAB, and categorized 6 waiting transactions · 4 rows for categories you don't have",
+                   "Brought over 1 category group, 1 category and 1 month of amounts from YNAB · learnt 11 payees, "
+                   "and categorized 6 waiting transactions",
+                   "Kept your categories · learnt 2 payees from YNAB, and categorized 1 waiting transaction",
+                   "Categorized 6 waiting transactions",
+                   "Brought over 1 category group, 1 category and 1 month of amounts from YNAB · categorized 2 waiting transactions",
+                   "Kept your categories · categorized 3 waiting transactions", "Nothing new to learn from YNAB"]
+
+
+def test_setup_screens_open_at_their_top_and_clear_a_toast():
+    """The visual pass of #212: a new screen kept the last one's scroll (title and steps bar out of sight), and a
+    two-line toast covered 1. Files' bottom row once the list scrolled."""
+    assert "if (root.dataset.screen !== screen) { root.dataset.screen = screen; root.scrollTop = 0; }" in PAGE
+    assert ".onboard .inner { max-width: 760px; margin: 0 auto; padding: 40px 30px 110px; }" in PAGE

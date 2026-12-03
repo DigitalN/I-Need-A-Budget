@@ -467,3 +467,18 @@ await doUndo();
 out.ob = { step: ob.step, ai: ob.ai };
 """))
     assert got["ob"] == {"step": 0, "ai": None} and got["drawn"] == ["onboarding step"]
+
+
+def test_undoing_start_over_from_the_screen_after_the_question_lands_on_one_files():
+    """The visual pass of #212: Start over, then YNAB or Actual Budget (or the AI assistant), then the toast's Undo
+    left you on that screen, where a setup file is never read once something came over."""
+    for screen, calls in (("export", [["scan_downloads"]]), ("wait", [["scan_downloads"], ["skip_setup_with_ai"]])):
+        got = _run(_undo_script(f"""
+shown['#onboard'].hidden = false;
+ob.step = 0; ob.ai = '{screen}'; ob.aiLook = {{ state: 'waiting' }}; scan = {{ files: [], brought_over: true }};
+next = {{ step: 9, label: 'Start over', big: false, undoes: '' }};
+await doUndo();
+out.ob = {{ step: ob.step, ai: ob.ai, aiLook: ob.aiLook }};
+"""))
+        assert got["ob"] == {"step": 0, "ai": None, "aiLook": None} and got["drawn"] == ["onboarding step"]
+        assert got["calls"][2:] == calls, screen
