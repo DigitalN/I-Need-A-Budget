@@ -2560,7 +2560,9 @@ async function setupFile(path) {
     cols.map((h, i) => `<option value="${i}" ${selected === i ? 'selected' : ''}>${esc(h)}</option>`).join('');
   const lower = info.filename.toLowerCase();
   const brand = /visa/.test(lower) ? 'Visa' : /master ?card|\bmc\b/.test(lower) ? 'Mastercard' : /amex/.test(lower) ? 'Amex' : '';
-  const nameGuess = brand || /card|credit/.test(lower) ? 'credit_card' : /saving/.test(lower) ? 'savings' : 'chequing';
+  // "Credit union" names the bank, not the type of account.
+  const accountWords = lower.replace(/credit[\s_-]*union/g, ' ');
+  const nameGuess = brand || /card|credit/.test(accountWords) ? 'credit_card' : /saving/.test(lower) ? 'savings' : 'chequing';
   // A balance that goes up as money goes out is a card's, whatever the file is called (issue #159).
   const kindGuess = info.balance_sign === -1 ? 'credit_card' : nameGuess;
   const isCard = kind => kind === 'credit_card' || kind === 'line_of_credit';
