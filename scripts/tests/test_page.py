@@ -9,9 +9,12 @@ import json
 import re
 import shutil
 import subprocess
+import unicodedata
 from pathlib import Path
 
 import pytest
+
+from banks import SUGGESTED
 
 PAGE = (Path(__file__).resolve().parents[2] / "Application Files" / "index.html").read_text(encoding="utf-8")
 
@@ -370,10 +373,12 @@ function typeIn(el, text) { el.value = text; }
 
 
 def _run_node(script):
+    """What the script prints, as JSON. Node reads it from stdin: Windows allows a command line 32,767 characters,
+    fewer than every suggested bank's file names take."""
     node = shutil.which("node")
     if not node:
         pytest.skip("needs Node")
-    return json.loads(subprocess.run([node, "-e", script], capture_output=True, encoding="utf-8", check=True).stdout)
+    return json.loads(subprocess.run([node, "-"], input=script, capture_output=True, encoding="utf-8", check=True).stdout)
 
 
 def test_a_negative_assigned_amount_is_an_amount_until_you_type():
@@ -974,29 +979,194 @@ def test_setup_screens_open_at_their_top_and_clear_a_toast():
     assert ".onboard .inner { max-width: 760px; margin: 0 auto; padding: 40px 30px 110px; }" in PAGE
 
 
-def test_csv_setup_guesses_the_account_type_from_the_file_name_and_balance():
-    """The type selected in Set up, without importing the file (issue #214)."""
+def _set_up(files, banks=None):
+    """[(type, "Money out shows as")] each file starts on in the page's own Set up… window, without importing it.
+    A file is (name, what the app says about it: csv_setup's balance_sign, mostly_positive…).
+    `banks` is the bank list the window loads: the ones the app suggests unless given."""
     setup = PAGE[PAGE.index("const KIND_OPTIONS ="):PAGE.index("async function chooseAccounts(")]
-    selected = _run_node(_js("esc") + setup + r"""
-const call = async () => [];
+    return [tuple(x) for x in _run_node(_js("esc") + setup + f"""
+const files = {json.dumps(files)}, banks = {json.dumps(SUGGESTED if banks is None else banks)};""" + r"""
+let about;
+const call = async name => name === 'bank_names' ? banks : [];
 const tryCall = async (_, [filename]) => ({ok: true, result: {
-  filename, layout: {desc_cols: []}, header: [], sample: [], balance_sign,
+  filename, layout: {date_col: 0, desc_cols: [1], amount_col: 2, negate: false}, header: ['Date', 'Details', 'Amount'],
+  sample: [], saved: false, balance_sign: null, mostly_positive: false, ...about,
 }});
-let balance_sign = 0;
-const kinds = [];
+const started = [];
 async function dialog({body}) {
-  const options = body.match(/<select id="su-kind">([\s\S]*?)<\/select>/)[1];
-  kinds.push(options.match(/<option value="([^"]+)" selected>/)[1]);
+  const selected = id => body.match(new RegExp(`<select id="${id}">([^]*?)</select>`))[1].match(/<option value="([^"]+)" selected>/)[1];
+  started.push([selected('su-kind'), selected('su-negate') === '1' ? 'Positive' : 'Negative']);
 }
 (async () => {
-  for (const file of ['Sample Credit Union export.csv', 'sample_credit_union_savings.csv',
-                      'Sample Credit Union Visa.csv', 'Sample credit card.csv',
-                      'Sample creditunion.csv', 'Sample Credit-Union.csv'])
-    await setupFile(file);
-  balance_sign = -1;
-  await setupFile('Sample Credit Union savings.csv');
-  console.log(JSON.stringify(kinds));
+  for (const [file, more] of files) { about = more; await setupFile(file); }
+  console.log(JSON.stringify(started));
 })();
-""")
-    assert selected == ["chequing", "savings", "credit_card", "credit_card",
-                        "chequing", "chequing", "credit_card"]
+""")]
+
+
+def _types(names, banks=None, **about):
+    """{file name: the type Set up… starts on}, the app saying `about` each what csv_setup would."""
+    return {name: kind for name, (kind, _) in zip(names, _set_up([(name, about) for name in names], banks))}
+
+
+def _money_out(names, banks=None, **about):
+    """{file name: what "Money out shows as" starts on}, likewise."""
+    return {name: shows for name, (_, shows) in zip(names, _set_up([(name, about) for name in names], banks))}
+
+
+def test_csv_setup_guesses_the_account_type_from_the_file_name_and_balance():
+    """The type selected in Set up, without importing the file (issue #214)."""
+    names = {"Sample Credit Union export.csv": "chequing", "sample_credit_union_savings.csv": "savings",
+             "Sample Credit Union Visa.csv": "credit_card", "Sample credit card.csv": "credit_card",
+             "Sample creditunion.csv": "chequing", "Sample Credit-Union.csv": "chequing"}
+    assert _types(names) == names
+    rising = {"Sample Credit Union savings.csv": "credit_card"}
+    assert _types(rising, balance_sign=-1) == rising
+
+
+def test_a_banks_own_name_never_decides_the_type_in_set_up():
+    """The bank's name is taken out of the file's name first; what's left decides (issue #223)."""
+    names = {"Sample.Credit.Union.csv": "chequing", "Cardinal Credit Union.csv": "chequing",
+             "Coast Capital Savings chequing.csv": "chequing", "Alterna Savings export.csv": "chequing",
+             "Coast Capital Savings savings.csv": "savings", "Cardinal Credit Union card.csv": "credit_card",
+             "CardActivity.csv": "credit_card"}
+    assert _types(names) == names
+
+
+def test_a_file_named_as_a_line_of_credit_starts_on_line_of_credit():
+    """Even with a balance that goes up as money goes out, which makes any other file a card's (issues #223 and #159).
+    A card's brand comes first, and LOC is only a word of its own."""
+    names = {"Sample line of credit.csv": "line_of_credit", "sample_line_of_credit.csv": "line_of_credit",
+             "SampleLineOfCredit.csv": "line_of_credit", "Sample credit-line.csv": "line_of_credit",
+             "Sample LOC.csv": "line_of_credit", "sample_loc_export.csv": "line_of_credit", "LOC.csv": "line_of_credit",
+             "Sample Visa line of credit.csv": "credit_card",
+             "block.csv": "chequing", "Local export.csv": "chequing", "Sample Bloc.csv": "chequing"}
+    assert _types(names) == names
+    rising = {"Sample export.csv": "credit_card", "Sample savings.csv": "credit_card",
+              "Sample line of credit.csv": "line_of_credit", "sample_loc.csv": "line_of_credit",
+              "Sample Visa line of credit.csv": "credit_card"}
+    assert _types(rising, balance_sign=-1) == rising
+    falling = {"Sample export.csv": "chequing", "Sample savings.csv": "savings"}
+    assert _types(falling, balance_sign=1) == falling  # a balance that goes down as money goes out says nothing
+
+
+def test_the_types_are_looked_for_in_order():
+    """A line of credit, then a card, then savings, wherever each is in the name (issue #223)."""
+    names = {"Sample savings credit card.csv": "credit_card", "Sample card savings.csv": "credit_card",
+             "Sample LOC credit card.csv": "line_of_credit", "Sample credit card LOC.csv": "line_of_credit",
+             "Sample savings line of credit.csv": "line_of_credit"}
+    assert _types(names) == names
+
+
+def test_every_bank_the_app_suggests_starts_on_the_right_type():
+    """The app's own list, so a bank added later is covered; however its name is written (issue #223)."""
+    named = {"export": "chequing", "chequing": "chequing", "savings": "savings", "Visa": "credit_card",
+             "credit card": "credit_card", "line of credit": "line_of_credit"}
+    names = {(bank + " " + what).replace(" ", between) + ".csv": kind
+             for bank in SUGGESTED for between in (" ", ".", "_", "-", "") for what, kind in named.items()}
+    assert len(names) == len(SUGGESTED) * 5 * len(named)
+    got = _types(names)
+    assert {name: kind for name, kind in got.items() if kind != names[name]} == {}
+
+
+def test_a_bank_name_you_typed_counts_as_the_banks_name():
+    """Free text: a type word in it, regex characters, accents, an apostrophe, nothing at all (issue #223)."""
+    for bank, name, kind in [
+            ("Sample Town Savings", "Sample Town Savings export.csv", "chequing"),
+            ("Sample Town Savings", "sample_town_savings_savings.csv", "savings"),
+            ("Sample Town Savings", "SAMPLETOWNSAVINGS.csv", "chequing"),
+            ("SampleTownSavings", "Sample Town Savings.csv", "chequing"),
+            ("Sample Savings (Calgary) [1+1]*", "Sample Savings (Calgary) [1+1]*.csv", "chequing"),
+            ("Sample Savings (Calgary", "Sample savings calgary.csv", "chequing"),
+            ("Sample $& Savings \\", "sample-savings.csv", "chequing"),
+            ("Sample & Savings", "Sample & Savings visa.csv", "credit_card"),
+            ("Épargne Crédit Sample", "epargne_credit_sample.csv", "chequing"),
+            ("Epargne Credit Sample", "E\u0301pargne Cre\u0301dit Sample.csv", "chequing"),
+            ("Sample's Savings", "Samples Savings.csv", "chequing"),
+            ("Samples Savings", "Sample\u2019s Savings.csv", "chequing")]:
+        assert _types([name], [bank, *SUGGESTED]) == {name: kind}, bank
+    for bank in ("", "   ", "&", "()", "\u0301", "'", ".*", "|"):
+        names = {"Sample savings.csv": "savings", "Sample credit card.csv": "credit_card", "Sample export.csv": "chequing",
+                 "Sample | line of credit.csv": "line_of_credit"}
+        assert _types(names, [bank, *SUGGESTED]) == names, bank
+
+
+def test_a_typed_bank_named_with_type_words_is_still_a_bank():
+    """Cardinal and "credit union" name a bank, so a name with one says more than a type (issue #223)."""
+    for bank, name in [("Cardinal Savings", "Cardinal Savings chequing.csv"), ("Cardinal Credit", "Cardinal Credit chequing.csv"),
+                       ("Savings Credit Union", "Savings Credit Union.csv"),
+                       ("Credit Union Savings", "Credit Union Savings chequing.csv")]:
+        assert _types([name], [bank, *SUGGESTED]) == {name: "chequing"}, bank
+
+
+def test_an_accented_word_is_no_type_word():
+    """"Crédit" isn't "credit", in either Unicode form; a bank's name matches with or without its accents (issue #223)."""
+    names = {form: "chequing" for name in ("Crédit Agricole.csv", "Coopérative de crédit Sample.csv", "carte de crédit.csv",
+                                           "Crédit Union.csv", "Déloc.csv", "Loć.csv")
+             for form in (name, unicodedata.normalize("NFD", name))}
+    assert len(names) == 12
+    assert _types(names) == names
+    assert _money_out(names, mostly_positive=True) == dict.fromkeys(names, "Negative")
+    typed = {"Crédit Agricole savings.csv": "savings", "Credit Agricole.csv": "chequing", "crédit_agricole card.csv": "credit_card"}
+    assert _types(typed, ["Crédit Agricole", *SUGGESTED]) == typed
+    assert _types(typed, ["Credit Agricole", *SUGGESTED]) == typed
+    # "Crédit" alone in the Bank box is still only a type
+    assert _types(["Sample credit.csv"], ["Crédit", *SUGGESTED]) == {"Sample credit.csv": "credit_card"}
+
+
+def test_the_longest_bank_name_is_taken_out_first():
+    """One bank's name can start with another's, in whatever order the list has them (issue #223)."""
+    for banks in (["Sample", "Sample Savings"], ["Sample Savings", "Sample"], ["Coast Capital", *SUGGESTED]):
+        names = {"Sample Savings.csv": "chequing", "Sample Savings savings.csv": "savings"} if len(banks) == 2 else \
+                {"Coast Capital Savings.csv": "chequing", "Coast Capital savings.csv": "chequing"}
+        assert _types(names, banks) == names
+
+
+def test_taking_a_bank_name_out_never_breaks_a_type_word():
+    """A short name inside a type word, or beginning or ending in one, isn't the bank's (issue #223)."""
+    for bank, names in {
+            "ING": {"savings.csv": "savings", "Sample savings.csv": "savings", "INGsavings.csv": "savings",
+                    "ING_savings.csv": "savings", "INGchequing.csv": "chequing", "INGcredit card.csv": "credit_card",
+                    "ING line of credit.csv": "line_of_credit", "INGLOC.csv": "line_of_credit", "INGcard.csv": "credit_card"},
+            "Car": {"card.csv": "credit_card", "CardActivity.csv": "credit_card", "Car card.csv": "credit_card",
+                    "Cardinal Credit Union.csv": "chequing"},
+            "Cred": {"credit.csv": "credit_card", "Sample credit card.csv": "credit_card", "line of credit.csv": "line_of_credit"},
+            "Red": {"credit.csv": "credit_card", "Sample Credit Union.csv": "chequing"},
+            "It": {"credit.csv": "credit_card", "Sample Credit Union.csv": "chequing"},
+            "S": {"savings.csv": "savings", "S savings.csv": "savings", "Sample export.csv": "chequing"},
+            "Lo": {"LOC.csv": "line_of_credit", "Lo LOC.csv": "line_of_credit"},
+            "Al": {"Local export.csv": "chequing"},
+            "BC": {"b card.csv": "credit_card", "BC card.csv": "credit_card"},
+            "Uni": {"Sample Credit Union.csv": "chequing", "Uni savings.csv": "savings"},
+            "Union Savings": {"Sample Credit Union Savings.csv": "savings", "Union Savings export.csv": "chequing"},
+            "Island Credit": {"Island Credit Union.csv": "chequing", "Island Credit export.csv": "chequing",
+                              "Island Credit line of credit.csv": "line_of_credit"},
+            "Sample Line": {"Sample line of credit.csv": "line_of_credit"},
+            "Discover Card": {"DiscoverCardsavings.csv": "savings"}, "Shoreline Credit": {"savingShorelineCredit.csv": "savings"},
+            # Only type words: a type put in the Bank box, nobody's bank
+            "Card": {"Sample card.csv": "credit_card"}, "Savings": {"Sample savings.csv": "savings"},
+            "Credit Card": {"Sample credit card.csv": "credit_card"}, "Credit Cards": {"Sample credit cards.csv": "credit_card"},
+            "Savings LOC": {"Sample savings LOC.csv": "line_of_credit"},
+            "Line of credit": {"Sample line of credit.csv": "line_of_credit"}, "LOC": {"Sample LOC.csv": "line_of_credit"}}.items():
+        assert _types(names, [bank, *SUGGESTED]) == names, bank
+
+
+def test_taking_a_bank_name_out_never_joins_the_words_beside_it():
+    """(issue #223)"""
+    names = {"Sav Sample Town ing.csv": "chequing", "Sample credit Sample Town line.csv": "credit_card",
+             "savSampleTowning.csv": "chequing", "car.Sample.Town.d.csv": "chequing", "lo Sample Town c.csv": "chequing"}
+    assert _types(names, ["Sample Town", *SUGGESTED]) == names
+
+
+def test_money_out_follows_the_type_the_name_suggests():
+    """For a file of mostly positive amounts: a card's or a line of credit's are its purchases (issue #223)."""
+    names = {"Sample credit card.csv": "Positive", "Sample Visa.csv": "Positive", "Sample line of credit.csv": "Positive",
+             "Sample.Credit.Union.csv": "Negative", "Coast Capital Savings chequing.csv": "Negative"}
+    assert _money_out(names, mostly_positive=True) == names
+    # The name's type, not the balance's
+    assert _set_up([("Sample export.csv", {"mostly_positive": True, "balance_sign": -1})]) == [("credit_card", "Negative")]
+
+
+def test_the_page_has_no_regex_lookbehind():
+    """A syntax error before Safari 16.4: on macOS 12 the whole page wouldn't load."""
+    assert "(?<=" not in PAGE and "(?<!" not in PAGE

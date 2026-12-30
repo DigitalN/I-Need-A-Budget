@@ -2548,6 +2548,33 @@ const KIND_OPTIONS = [['chequing', 'Chequing'], ['savings', 'Savings'], ['credit
                       ['line_of_credit', 'Line of credit'], ['cash', 'Wallet']];
 const bankList = names => `<datalist id="bank-list">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
 
+// What a file's name calls each type, in the order they're looked for. LOC can come straight after a bank's name
+// (INGLOC), not straight before one ("|" below): with a bank called Al, "Local" would be one.
+const TYPE_WORDS = [['line_of_credit', 'line ?of ?credit|credit ?line|\\bloc\\b(?!\\|)'], ['credit_card', 'credit|card'], ['savings', 'saving']];
+const ANY_TYPE = TYPE_WORDS.map(([, words]) => words).join('|');
+// "Credit union" follows names the app doesn't know; "Cardinal" is a bank, not a card.
+const BANK_WORDS = ['creditunion', 'cardinal'];
+// A name in lower case, whatever is between words one space. An accent becomes "_" after its letter: "crédit" isn't "credit".
+const plainWords = s => s.toLowerCase().normalize('NFD').replace(/['’]/g, '').replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').replace(/\p{M}+/gu, '_').trim();
+// Finds a bank by its letters, with or without the accents and the spaces.
+const bankPattern = letters => [...letters].join('_* ?') + '_*';
+// A file's name without its bank's: each is a "|", so the words beside it stay apart. The longest first: one bank's
+// name can start with another's. A name only counts where it takes whole type words or none (ING isn't in "savings"),
+// and when it says more than a type.
+function withoutBanks(filename, banks) {
+  const known = banks.map(b => plainWords(b).replace(/_/g, '')).filter(b => b.replace(new RegExp(`(${ANY_TYPE})s?`, 'g'), '').trim());
+  const whole = new RegExp([...BANK_WORDS.map(bankPattern), ANY_TYPE].join('|'), 'g');
+  let left = plainWords(filename);
+  for (const name of [...known.map(b => b.replace(/ /g, '')), ...BANK_WORDS].sort((a, b) => b.length - a.length)) {
+    const words = [...left.matchAll(whole)].map(m => [m.index, m.index + m[0].length]);
+    left = left.replace(new RegExp(bankPattern(name), 'gu'), (found, start) => {
+      const end = start + found.length;
+      return words.some(([from, to]) => from < end && start < to && (from < start || end < to)) ? found : '|';
+    });
+  }
+  return left;
+}
+
 // Shows the app a CSV's columns and which account it's for, then imports it. Resolves
 // with the import's outcome, or null if closed.
 async function setupFile(path) {
@@ -2560,11 +2587,12 @@ async function setupFile(path) {
     cols.map((h, i) => `<option value="${i}" ${selected === i ? 'selected' : ''}>${esc(h)}</option>`).join('');
   const lower = info.filename.toLowerCase();
   const brand = /visa/.test(lower) ? 'Visa' : /master ?card|\bmc\b/.test(lower) ? 'Mastercard' : /amex/.test(lower) ? 'Amex' : '';
-  // "Credit union" names the bank, not the type of account.
-  const accountWords = lower.replace(/credit[\s_-]*union/g, ' ');
-  const nameGuess = brand || /card|credit/.test(accountWords) ? 'credit_card' : /saving/.test(lower) ? 'savings' : 'chequing';
-  // A balance that goes up as money goes out is a card's, whatever the file is called (issue #159).
-  const kindGuess = info.balance_sign === -1 ? 'credit_card' : nameGuess;
+  // The bank's own name never decides the type of account (issue #223).
+  const words = withoutBanks(info.filename, banks);
+  const named = TYPE_WORDS.find(([, called]) => new RegExp(called).test(words));
+  const nameGuess = brand ? 'credit_card' : named ? named[0] : 'chequing';
+  // A balance that goes up as money goes out is a card's, whatever the file is called (issue #159), or a line of credit's.
+  const kindGuess = info.balance_sign === -1 && nameGuess !== 'line_of_credit' ? 'credit_card' : nameGuess;
   const isCard = kind => kind === 'credit_card' || kind === 'line_of_credit';
   // A card file of mostly positive amounts shows its purchases that way: money out is "Positive".
   const startsPositive = L.negate || (!info.saved && info.mostly_positive && isCard(nameGuess));
