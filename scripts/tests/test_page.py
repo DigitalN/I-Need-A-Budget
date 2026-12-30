@@ -972,3 +972,31 @@ def test_setup_screens_open_at_their_top_and_clear_a_toast():
     two-line toast covered 1. Files' bottom row once the list scrolled."""
     assert "if (root.dataset.screen !== screen) { root.dataset.screen = screen; root.scrollTop = 0; }" in PAGE
     assert ".onboard .inner { max-width: 760px; margin: 0 auto; padding: 40px 30px 110px; }" in PAGE
+
+
+def test_csv_setup_guesses_the_account_type_from_the_file_name_and_balance():
+    """The type selected in Set up, without importing the file (issue #214)."""
+    setup = PAGE[PAGE.index("const KIND_OPTIONS ="):PAGE.index("async function chooseAccounts(")]
+    selected = _run_node(_js("esc") + setup + r"""
+const call = async () => [];
+const tryCall = async (_, [filename]) => ({ok: true, result: {
+  filename, layout: {desc_cols: []}, header: [], sample: [], balance_sign,
+}});
+let balance_sign = 0;
+const kinds = [];
+async function dialog({body}) {
+  const options = body.match(/<select id="su-kind">([\s\S]*?)<\/select>/)[1];
+  kinds.push(options.match(/<option value="([^"]+)" selected>/)[1]);
+}
+(async () => {
+  for (const file of ['Sample Credit Union export.csv', 'sample_credit_union_savings.csv',
+                      'Sample Credit Union Visa.csv', 'Sample credit card.csv',
+                      'Sample creditunion.csv', 'Sample Credit-Union.csv'])
+    await setupFile(file);
+  balance_sign = -1;
+  await setupFile('Sample Credit Union savings.csv');
+  console.log(JSON.stringify(kinds));
+})();
+""")
+    assert selected == ["chequing", "savings", "credit_card", "credit_card",
+                        "chequing", "chequing", "credit_card"]
