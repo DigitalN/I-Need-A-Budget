@@ -1,6 +1,6 @@
 # A bank's own name never decides the account type in Set up…
 
-Follows #214 and PR 221. All names below are made up or public institutions.
+Follows #214 and PR 221. All names below are made up or those of real banks and credit unions.
 
 ## Problem Statement
 
