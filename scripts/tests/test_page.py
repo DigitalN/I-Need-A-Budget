@@ -373,10 +373,12 @@ function typeIn(el, text) { el.value = text; }
 
 
 def _run_node(script):
+    """What the script prints, as JSON. Node reads it from stdin: Windows allows a command line 32,767 characters,
+    fewer than every suggested bank's file names take."""
     node = shutil.which("node")
     if not node:
         pytest.skip("needs Node")
-    return json.loads(subprocess.run([node, "-e", script], capture_output=True, encoding="utf-8", check=True).stdout)
+    return json.loads(subprocess.run([node, "-"], input=script, capture_output=True, encoding="utf-8", check=True).stdout)
 
 
 def test_a_negative_assigned_amount_is_an_amount_until_you_type():
