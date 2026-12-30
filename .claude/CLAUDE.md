@@ -878,7 +878,9 @@ Don't undo these without asking:
   its rows, even if it fits another account better; the next file with its name is checked
   again. The one exception: a card's file (its balance goes up as money goes out) can't go
   into a chequing, savings or Wallet account ("…like a card's. Pick a card account.", before
-  anything is made), and "New account…" starts on Credit card for one.
+  anything is made), and "New account…" starts on Credit card for one, unless its name says line
+  of credit. Otherwise the file's name decides the type it starts on, with the bank's own name taken
+  out first (`withoutBanks`, issue #223).
 - **The bank on an account is free text** with suggestions as you type (`banks.py`),
   never a fixed list: there are too many credit unions. New accounts are named "Bank +
   type" (editable, and Edit… changes name and bank any time); existing ones keep theirs.

@@ -2548,6 +2548,25 @@ const KIND_OPTIONS = [['chequing', 'Chequing'], ['savings', 'Savings'], ['credit
                       ['line_of_credit', 'Line of credit'], ['cash', 'Wallet']];
 const bankList = names => `<datalist id="bank-list">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
 
+// A name's letters and digits in lower case, accents dropped, whatever is between words one space.
+const plainWords = s => s.toLowerCase().normalize('NFD').replace(/[\p{M}'’]/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+// A file's name without its bank's: each is a "|", so the words beside it stay apart. The longest first: one bank's
+// name can start with another's. "Credit union" follows names the app doesn't know; "Cardinal" is a bank, not a card.
+// A name only counts where it takes whole type words or none (ING isn't in "savings"), and says more than a type.
+const TYPE_WORDS = /credit ?union|cardinal|line ?of ?credit|credit ?line|credit|card|savings?|\bloc\b/g;
+function withoutBanks(filename, banks) {
+  const typed = banks.map(b => plainWords(b).replace(/ /g, '')).filter(b => b.replace(TYPE_WORDS, ''));
+  let left = plainWords(filename);
+  for (const name of [...typed, 'creditunion', 'cardinal'].sort((a, b) => b.length - a.length)) {
+    const types = [...left.matchAll(TYPE_WORDS)].map(m => [m.index, m.index + m[0].length]);
+    left = left.replace(new RegExp([...name].join(' ?'), 'gu'), (found, start) => {
+      const end = start + found.length;
+      return types.some(([from, to]) => from < end && start < to && (from < start || end < to)) ? found : '|';
+    });
+  }
+  return left;
+}
+
 // Shows the app a CSV's columns and which account it's for, then imports it. Resolves
 // with the import's outcome, or null if closed.
 async function setupFile(path) {
@@ -2560,11 +2579,12 @@ async function setupFile(path) {
     cols.map((h, i) => `<option value="${i}" ${selected === i ? 'selected' : ''}>${esc(h)}</option>`).join('');
   const lower = info.filename.toLowerCase();
   const brand = /visa/.test(lower) ? 'Visa' : /master ?card|\bmc\b/.test(lower) ? 'Mastercard' : /amex/.test(lower) ? 'Amex' : '';
-  // "Credit union" names the bank, not the type of account.
-  const accountWords = lower.replace(/credit[\s_-]*union/g, ' ');
-  const nameGuess = brand || /card|credit/.test(accountWords) ? 'credit_card' : /saving/.test(lower) ? 'savings' : 'chequing';
-  // A balance that goes up as money goes out is a card's, whatever the file is called (issue #159).
-  const kindGuess = info.balance_sign === -1 ? 'credit_card' : nameGuess;
+  // The bank's own name never decides the type of account (issue #223).
+  const words = withoutBanks(info.filename, banks);
+  const nameGuess = brand ? 'credit_card' : /line ?of ?credit|credit ?line|(^|[ |])loc( |$)/.test(words) ? 'line_of_credit'
+    : /card|credit/.test(words) ? 'credit_card' : /saving/.test(words) ? 'savings' : 'chequing';
+  // A balance that goes up as money goes out is a card's, whatever the file is called (issue #159), or a line of credit's.
+  const kindGuess = info.balance_sign === -1 && nameGuess !== 'line_of_credit' ? 'credit_card' : nameGuess;
   const isCard = kind => kind === 'credit_card' || kind === 'line_of_credit';
   // A card file of mostly positive amounts shows its purchases that way: money out is "Positive".
   const startsPositive = L.negate || (!info.saved && info.mostly_positive && isCard(nameGuess));
