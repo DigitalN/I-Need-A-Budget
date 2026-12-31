@@ -8,7 +8,7 @@ services:
     environment:
       # Your browser asks for it, with any user name. Put INAB_PASSWORD=<yours> in a file named .env beside this one.
       INAB_PASSWORD: ${INAB_PASSWORD:?Put INAB_PASSWORD=<your password> in a file named .env beside compose.yml}
-      TZ: America/Edmonton  # decides when a new day starts
+      TZ: ${TZ:-UTC}  # decides when a new day starts. Set yours in .env too, such as TZ=America/Toronto
     volumes:
       - budget:/data
 

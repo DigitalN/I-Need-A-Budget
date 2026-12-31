@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The page's window.pywebview.api in a browser (docker/server.py): requests go to the server, files are
+// The page's window.pywebview.api in a browser (scripts/docker/server.py): requests go to the server, files are
 // chosen and dropped in the browser and sent there, and main.py's events are asked for every second.
 (() => {
   const tab = Array.from(crypto.getRandomValues(new Uint32Array(3)), n => n.toString(36)).join('');

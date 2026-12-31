@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""The Docker edition's server (docker/server.py): the real page and engine over HTTP, with made-up files.
+"""The Docker edition's server (scripts/docker/server.py): the real page and engine over HTTP, with made-up files.
 The image itself is built and run by .github/workflows/tests.yml."""
 
 import base64
@@ -23,7 +23,7 @@ PASSWORD = "sample pass:word é"
 
 
 def _server():
-    spec = importlib.util.spec_from_file_location("inab_docker_server", ROOT / "docker" / "server.py")
+    spec = importlib.util.spec_from_file_location("inab_docker_server", ROOT / "scripts" / "docker" / "server.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -218,7 +218,7 @@ def test_what_only_a_window_can_do_says_why(running):
 
 
 def test_the_bridge_answers_everything_the_page_asks_its_window(running):
-    bridge = (ROOT / "docker" / "bridge.js").read_text(encoding="utf-8")
+    bridge = (ROOT / "scripts" / "docker" / "bridge.js").read_text(encoding="utf-8")
     page = (ROOT / "Application Files" / "index.html").read_text(encoding="utf-8")
     asked = set(re.findall(r"pywebview\.api\.(\w+)\(", page)) | {"choose_folder"}
     # look_before_quit: the page does without it, and a tab closes without asking

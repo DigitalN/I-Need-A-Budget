@@ -38,7 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 APP_FILES = ROOT / "Application Files"
 sys.path.insert(0, str(APP_FILES))
 import computer  # noqa: E402
@@ -297,7 +297,7 @@ def page():
                      # reloading, finding, printing and zooming are a browser's own: only the app's window goes without
                      ("function keepBrowserKeysOut() {", "function keepBrowserKeysOut() {\n  return;")):
         if html.count(old) != 1:
-            raise RuntimeError(f"index.html has {old!r} {html.count(old)} times, not once: docker/server.py needs to follow it")
+            raise RuntimeError(f"index.html has {old!r} {html.count(old)} times, not once: scripts/docker/server.py needs to follow it")
         html = html.replace(old, new)
     return html
 

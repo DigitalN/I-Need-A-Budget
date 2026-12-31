@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# I Need A Budget in a container (docker/server.py, docs/adr/0011). From the repository's root:
-#   docker build -f docker/Dockerfile -t i-need-a-budget .
+# I Need A Budget in a container (scripts/docker/server.py, docs/adr/0011). From the repository's root:
+#   docker build -f scripts/docker/Dockerfile -t i-need-a-budget .
 # Of the app's packages the engine needs only rapidfuzz: the others draw the window, build the apps or test them.
 
 FROM --platform=$BUILDPLATFORM python:3.13-slim AS files
@@ -27,4 +27,4 @@ VOLUME /data
 EXPOSE 8765
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s CMD ["python", "-c", \
     "import os, urllib.request as r; r.urlopen(f\"http://127.0.0.1:{os.environ.get('INAB_PORT') or 8765}/health\", timeout=4)"]
-CMD ["python", "/app/docker/server.py"]
+CMD ["python", "/app/scripts/docker/server.py"]

@@ -97,6 +97,9 @@ signing and checking scripts, the spec, the updater: the paths in `.github/workf
 also runs a dry run of the release, Release in its Checks: everything a release does but publish,
 signed with throwaway identities made in the run (*Release checklist*).
 
+It also builds the Docker edition's image, on an amd64 and an arm64 machine, and starts it, imports a
+made-up file and stops it on each.
+
 ### Trying a pull request's Windows installer
 
 On a Windows 10 or 11 PC:
@@ -178,15 +181,15 @@ deleted (missing); the folder renamed away and back.
 
 ## The Docker edition
 
-`docker/` serves the page and engine to a browser (ADR 0011). With Docker running, from the
+`scripts/docker/` serves the page and engine to a browser (ADR 0011). With Docker running, from the
 repository's root:
 
 ```bash
-docker build -f docker/Dockerfile -t i-need-a-budget .
+docker build -f scripts/docker/Dockerfile -t i-need-a-budget .
 docker run --rm -p 8765:8765 -e INAB_PASSWORD=sample i-need-a-budget
 ```
 
-`docker/server.py` says which settings and folders it has. `docker.yml` publishes the image
+`scripts/docker/server.py` says which settings and folders it has. `docker.yml` publishes the image
 after each release. The first time, make the package public once: the repository's Packages →
 i-need-a-budget → Package settings → Change visibility.
 
@@ -365,6 +368,9 @@ release): only the previous release's draft can be left to do, by hand as above.
   budget to …/Budget.inab`. If the release raised the schema, it also shows `Upgraded the
   database`, and `Backups/` has the pre-upgrade copy. The first launch of 1.5.0 asks once where
   the budget goes (`Moved the budget to …`).
+- [ ] The Docker edition's image is out: the Docker workflow, which starts once the Release run ends,
+  passed; `docker buildx imagetools inspect ghcr.io/digitaln/i-need-a-budget:<version>` lists
+  `linux/amd64` and `linux/arm64`; and it opens (*The Docker edition*, with that image).
 - [ ] CLAUDE.md and the README describe what's shipping (new features, decisions, gaps).
 
 **History.** 1.0.0 was installed from a local build and never published. 1.0.1

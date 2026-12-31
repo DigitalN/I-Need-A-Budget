@@ -4,7 +4,7 @@
 !Application Files/index.html
 !Application Files/requirements.txt
 !Application Files/Instructions for your AI assistant.md
-!docker/server.py
-!docker/bridge.js
+!scripts/docker/server.py
+!scripts/docker/bridge.js
 !LICENSE
 !docs/NOTICE

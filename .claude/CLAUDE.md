@@ -2,7 +2,7 @@
 
 An envelope budget (like YNAB or Actual Budget) built around the files banks let you
 download, as an app for the Mac and Windows 10 or 11 (not Linux): Python + pywebview, one window,
-SQLite, the same code on both. `docker/` serves the same page and engine to a browser (ADR 0011). Building, the release checklist, how
+SQLite, the same code on both. Building, the release checklist, how
 updates work and the dev preview are in @../docs/DEVELOPMENT.md. What it does for the user is in
 README.md. The words for things (categorize, file, transfer vs e-transfer, payment
 category, recurring charge...) are in `docs/CONTEXT.md`: use them in the page, docs, comments
@@ -740,6 +740,12 @@ or merged away), and
 a budget set up before 1.4.2 has every account it had then counted as onboarding's
 (`db._migrate`, written once). While setting up, every account counts. An old account added
 late with only recent transactions counts as new (the accepted cost).
+
+## The Docker edition
+
+`scripts/docker/` serves the same page and engine to a browser from a container (ADR 0011):
+`server.py` does what `main.py` does, and `bridge.js` stands in for pywebview's bridge. A change to
+what `main.py` does for the page updates the Docker edition in the same pull request.
 
 ## Releasing
 

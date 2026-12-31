@@ -151,17 +151,25 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-  # The Docker edition (docs/adr/0011) builds, asks for its password, and saves when it's stopped. What it
-  # does with a budget is tested with the rest, in test_docker.py.
+  # The Docker edition (docs/adr/0011), on both kinds of computer its image is for: it builds, asks for its
+  # password, and saves when it's stopped. What it does with a budget is tested with the rest, in test_docker.py.
   docker:
-    name: Docker
-    runs-on: ubuntu-latest
+    name: Docker (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: amd64
+            os: ubuntu-latest
+          - name: arm64
+            os: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v5
 
       - name: Build the image
-        run: docker build -f docker/Dockerfile -t i-need-a-budget .
+        run: docker build -f scripts/docker/Dockerfile -t i-need-a-budget .
 
       - name: It won't start without a password
         run: "! docker run --rm i-need-a-budget"
