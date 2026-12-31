@@ -1,7 +1,7 @@
 # Developing I Need A Budget
 
 Notes for building from source, on a Mac or a Windows PC, and for releases. For using it, see
-the [README](../README.md). There's no Linux version. The architecture and the rules the code follows are in
+the [README](../README.md). There's no Linux app, but there's a [Docker edition](#the-docker-edition). The architecture and the rules the code follows are in
 [CLAUDE.md](../.claude/CLAUDE.md).
 
 ## Build from source
@@ -175,6 +175,20 @@ folder>"` in the preview's environment (only folders that are there count). To t
 budget with no budget folder). A sync tool's doings, and a person's, are files changed by hand: a
 backup, or an older save from a data folder's `Saves/`, copied over `Budget.inab` (older); the file
 deleted (missing); the folder renamed away and back.
+
+## The Docker edition
+
+`docker/` serves the page and engine to a browser (ADR 0011). With Docker running, from the
+repository's root:
+
+```bash
+docker build -f docker/Dockerfile -t i-need-a-budget .
+docker run --rm -p 8765:8765 -e INAB_PASSWORD=sample i-need-a-budget
+```
+
+`docker/server.py` says which settings and folders it has. `docker.yml` publishes the image
+after each release. The first time, make the package public once: the repository's Packages →
+i-need-a-budget → Package settings → Change visibility.
 
 ## README screenshots
 

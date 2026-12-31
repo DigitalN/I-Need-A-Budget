@@ -37,4 +37,4 @@ which kept Mac builds on the Mac so the certificate never left it.
   the secret.
 - Every pull request runs the tests on macOS and Windows and makes unsigned builds of both
   apps to try.
-- Decided 2026-11-27, for 1.5.0. Linux stays out.
+- Decided 2026-11-27, for 1.5.0. Linux stays out (as an app: ADR 0011 adds a container).

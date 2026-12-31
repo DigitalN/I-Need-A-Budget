@@ -149,9 +149,18 @@ On Windows 10 or 11:
 3. It installs for you alone, with no administrator needed, and adds I Need A Budget to the
    Start menu.
 
-There's no Linux version.
+In Docker, on a home server, used from a browser (there's no Linux app):
 
-It updates itself from then on. A short setup asks where to keep your budget, then walks you
+1. Copy [compose.yml](docker/compose.yml), put `INAB_PASSWORD=<your password>` in a file named `.env`
+   beside it, and run `docker compose up -d`.
+2. Open `http://<your server>:8765`. Any user name works, with that password.
+
+Keep it on your home network or a VPN, or behind a proxy with HTTPS: not straight on the internet.
+Everything is in its `/data` folder. Bank files put in `/data/Downloads` are imported, as from
+Downloads, or drop them on the page. It backs up once a day after a change and when it's stopped. To
+update it, run `docker compose pull`, then `docker compose up -d`.
+
+The Mac and Windows apps update themselves from then on. A short setup asks where to keep your budget, then walks you
 through your files, categories and balances. Start a few months back if you like: they catch up in one click.
 
 ## License

@@ -2,7 +2,7 @@
 
 An envelope budget (like YNAB or Actual Budget) built around the files banks let you
 download, as an app for the Mac and Windows 10 or 11 (not Linux): Python + pywebview, one window,
-SQLite, the same code on both. Building, the release checklist, how
+SQLite, the same code on both. `docker/` serves the same page and engine to a browser (ADR 0011). Building, the release checklist, how
 updates work and the dev preview are in @../docs/DEVELOPMENT.md. What it does for the user is in
 README.md. The words for things (categorize, file, transfer vs e-transfer, payment
 category, recurring charge...) are in `docs/CONTEXT.md`: use them in the page, docs, comments

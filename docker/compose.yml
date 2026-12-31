@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-only
+services:
+  budget:
+    image: ghcr.io/digitaln/i-need-a-budget:latest
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    environment:
+      # Your browser asks for it, with any user name. Put INAB_PASSWORD=<yours> in a file named .env beside this one.
+      INAB_PASSWORD: ${INAB_PASSWORD:?Put INAB_PASSWORD=<your password> in a file named .env beside compose.yml}
+      TZ: America/Edmonton  # decides when a new day starts
+    volumes:
+      - budget:/data
+
+volumes:
+  budget:
