@@ -839,8 +839,8 @@ late with only recent transactions counts as new (the accepted cost).
 
 ## Git
 
-- Work on a branch, not `main`. When the work is done, Claude pushes it and opens the pull
-  request itself; merging is on the maintainer's word: they merge on GitHub, or tell a chat to
+- Work on a branch, not `main`. When the work is done, ask once before pushing it and opening the
+  pull request; merging is on the maintainer's word: they merge on GitHub, or tell a chat to
   merge it, which releases too (see Releasing).
 - Commit titles say what changed, never the version (not "1.2.5: …"): GitHub shows each
   file's last commit title beside it, and the version is already in `VERSION` and the tag.
