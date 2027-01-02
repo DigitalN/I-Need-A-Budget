@@ -150,3 +150,45 @@ jobs:
           archive: false  # the .exe and the .zip as they are, not zipped again
           retention-days: 30
           if-no-files-found: error
+
+  # The Docker edition (docs/adr/0011), on both kinds of computer its image is for: it builds, asks for its
+  # password, and saves when it's stopped. What it does with a budget is tested with the rest, in test_docker.py.
+  docker:
+    name: Docker (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: amd64
+            os: ubuntu-latest
+          - name: arm64
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the image
+        run: docker build -f scripts/docker/Dockerfile -t i-need-a-budget .
+
+      - name: It won't start without a password
+        run: "! docker run --rm i-need-a-budget"
+
+      - name: Start it, ask it and stop it
+        run: |
+          docker run -d --name budget -p 8765:8765 -e INAB_PASSWORD=sample i-need-a-budget
+          trap 'docker logs budget' EXIT
+          curl -sS --fail --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8765/health
+          [[ $(curl -sS -o /dev/null -w '%{http_code}' http://localhost:8765/) == 401 ]]
+          curl -sS --fail -u me:sample http://localhost:8765/ | grep "window.pywebview = { api:"
+          curl -sS --fail -u me:sample --json '{"name": "bootstrap"}' http://localhost:8765/api | grep -o '"ok": true'
+          # A made-up bank file goes all the way in: a package the image lacks would fail here.
+          budget() { curl -sS --fail -u me:sample "$@"; }
+          budget --json '{"name": "move_budget_folder", "args": ["/data/I Need A Budget"]}' http://localhost:8765/api
+          python3 -c 'import re; print(eval(re.search(r"def bank_file\(\):\s+return (\(.*?\))\n\n", open("scripts/tests/test_docker.py").read(), re.S)[1]).decode())' > sample.ofx
+          file=$(budget -T sample.ofx http://localhost:8765/upload/sample.ofx)
+          budget --json "{\"name\": \"choose_and_import\", \"files\": [$file]}" http://localhost:8765/api | tee answer.json
+          grep -q '"added": 1' answer.json
+          docker stop budget
+          [[ $(docker inspect -f '{{.State.ExitCode}}' budget) == 0 ]]
+          docker logs budget | grep Stopped

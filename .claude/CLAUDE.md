@@ -741,6 +741,12 @@ a budget set up before 1.4.2 has every account it had then counted as onboarding
 (`db._migrate`, written once). While setting up, every account counts. An old account added
 late with only recent transactions counts as new (the accepted cost).
 
+## The Docker edition
+
+`scripts/docker/` serves the same page and engine to a browser from a container (ADR 0011):
+`server.py` does what `main.py` does, and `bridge.js` stands in for pywebview's bridge. A change to
+what `main.py` does for the page updates the Docker edition in the same pull request.
+
 ## Releasing
 
 - A release means the whole **Release checklist** in docs/DEVELOPMENT.md, every time.

@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# The Docker edition's image (docs/adr/0011): after each release, that release's own code goes to
+# ghcr.io/digitaln/i-need-a-budget as <version> and latest, for amd64 and arm64. A release publishes with
+# GITHUB_TOKEN, which starts no `release` workflows, so this follows the Release workflow's runs instead.
+#
+#   gh workflow run docker.yml --ref main     the latest release again, on a newer Python image
+#
+# It needs no secret of its own. The first time, make the package public once: the repository's Packages →
+# i-need-a-budget → Package settings → Change visibility.
+
+name: Docker
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker
+
+jobs:
+  publish:
+    # Release also runs, dry, for pull requests: only one started on main counts.
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch'
+      && github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Which release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+          persist-credentials: false
+
+      - name: Is the Docker edition in it
+        id: has
+        run: |
+          if [[ -f scripts/docker/Dockerfile ]]; then echo "docker=yes" >> "$GITHUB_OUTPUT"
+          else echo "::notice::${{ steps.release.outputs.tag }} is from before the Docker edition: nothing to publish."; fi
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        if: steps.has.outputs.docker
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        if: steps.has.outputs.docker
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        if: steps.has.outputs.docker
+        with:
+          context: .
+          file: scripts/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          pull: true
+          push: true
+          tags: |
+            ${{ steps.release.outputs.image }}:${{ steps.release.outputs.version }}
+            ${{ steps.release.outputs.image }}:latest
+          labels: org.opencontainers.image.version=${{ steps.release.outputs.version }}

@@ -1,0 +1,10 @@
+# Only what the container runs, and its license.
+*
+!Application Files/*.py
+!Application Files/index.html
+!Application Files/requirements.txt
+!Application Files/Instructions for your AI assistant.md
+!scripts/docker/server.py
+!scripts/docker/bridge.js
+!LICENSE
+!docs/NOTICE

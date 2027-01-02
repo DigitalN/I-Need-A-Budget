@@ -231,6 +231,11 @@ works on. Nobody needs to open it, except to restore a backup made before there 
 folder.
 _Avoid_: budget folder (that's the one you choose)
 
+**Docker edition**:
+The app in a container on a home server, used from a browser with a password: the same page and
+the same budget, without a window of its own. Its budget folder and data folder are both on the server.
+_Avoid_: Linux version, web version
+
 **Currency**:
 The one currency a budget's files are in, set by the first file that says one. A file in
 another currency isn't imported. Amounts show as $ whatever it is.

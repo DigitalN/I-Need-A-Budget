@@ -149,9 +149,39 @@ On Windows 10 or 11:
 3. It installs for you alone, with no administrator needed, and adds I Need A Budget to the
    Start menu.
 
-There's no Linux version.
+In Docker, on a home server, used from a browser (there's no Linux app):
 
-It updates itself from then on. A short setup asks where to keep your budget, then walks you
+1. Copy [compose.yml](scripts/docker/compose.yml), and put these in a file named `.env` beside it:
+   `INAB_PASSWORD=<your password>`, and `TZ=<your time zone>`, such as `America/Toronto` (UTC without it).
+2. Run `docker compose up -d`.
+3. Open `http://<your server>:8765`. Any user name works, with that password.
+
+Keep it on your home network or a VPN, or behind a proxy with HTTPS: not straight on the internet.
+Everything is in its `/data` folder, in one Docker volume. Bank files put in `/data/Downloads` are imported, as from
+Downloads, or drop them on the page. It backs up once a day after a change and when it's stopped. To
+update it, run `docker compose pull`, then `docker compose up -d`.
+
+Its backups are in that volume too, so **`docker compose down -v` deletes your budget and its backups
+together**. Copy them out now and then, into a `Backups` folder beside compose.yml:
+
+```bash
+docker compose cp "budget:/data/I Need A Budget/Backups" .
+```
+
+To restore one:
+
+```bash
+docker compose stop
+docker compose cp "Backups/<the backup>.db" "budget:/data/I Need A Budget/Budget.inab"
+docker compose start
+```
+
+Then open the page and choose **Use it**.
+
+Bringing a budget over with an AI assistant doesn't work in Docker: its folder is inside the container,
+where the assistant can't reach it. YNAB's and Actual Budget's exports work as in the apps.
+
+The Mac and Windows apps update themselves from then on. A short setup asks where to keep your budget, then walks you
 through your files, categories and balances. Start a few months back if you like: they catch up in one click.
 
 ## License
